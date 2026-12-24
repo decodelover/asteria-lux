@@ -8,6 +8,7 @@ import { AuthProvider } from './context/AuthContext'
 import { SiteSettingsProvider } from './context/SiteSettingsContext'
 import { StoreProvider } from './context/StoreContext'
 import './index.css'
+import './luxury.css'
 
 const hideBootLoader = () => {
   const loader = document.getElementById('site-loader')

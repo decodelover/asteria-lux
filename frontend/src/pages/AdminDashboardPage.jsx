@@ -1,5 +1,6 @@
-﻿import { startTransition, useDeferredValue, useEffect, useMemo, useState } from 'react'
-import { api } from '../lib/api'
+import { startTransition, useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { api, downloadPaymentProof } from '../lib/api'
+import { AdminActivity } from '../components/AdminActivity'
 import { useAdminAuth } from '../hooks/useAdminAuth'
 import { useSiteSettings } from '../hooks/useSiteSettings'
 import { useStore } from '../hooks/useStore'
@@ -18,8 +19,8 @@ const SECTION_ITEMS = [
 const SECTION_COPY = {
   overview: {
     eyebrow: 'Operations snapshot',
-    title: 'Monitor the store at a glance.',
-    description: 'Track revenue, orders, customer growth, and pending reviews from one place.',
+    title: 'Store overview.',
+    description: 'Monitor catalogue activity, orders, customers and payment reviews from one place.',
   },
   products: {
     eyebrow: 'Catalog control',
@@ -120,15 +121,15 @@ const ADMIN_PASSWORD_DEFAULTS = {
 }
 
 const FIELD_CLASS = 'flex flex-col gap-2'
-const LABEL_CLASS = 'text-[11px] font-semibold uppercase tracking-[0.24em] text-[#7d668d]'
+const LABEL_CLASS = 'text-[11px] font-semibold uppercase tracking-[0.24em] text-[#766457]'
 const INPUT_CLASS =
-  'h-12 rounded-2xl border border-[#eadcf7] bg-white px-4 text-sm text-slate-900 shadow-[0_18px_48px_rgba(114,73,151,0.08)] outline-none transition placeholder:text-slate-400 focus:border-[#7c3aed] focus:ring-4 focus:ring-[#7c3aed]/15'
+  'h-12 rounded-lg border border-[#e4dace] bg-white px-4 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-[#916b43] focus:ring-4 focus:ring-[#916b43]/15'
 const TEXTAREA_CLASS =
-  'min-h-[120px] rounded-2xl border border-[#eadcf7] bg-white px-4 py-3 text-sm text-slate-900 shadow-[0_18px_48px_rgba(114,73,151,0.08)] outline-none transition placeholder:text-slate-400 focus:border-[#7c3aed] focus:ring-4 focus:ring-[#7c3aed]/15'
+  'min-h-[120px] rounded-lg border border-[#e4dace] bg-white px-4 py-3 text-sm text-slate-900 shadow-sm outline-none transition placeholder:text-slate-400 focus:border-[#916b43] focus:ring-4 focus:ring-[#916b43]/15'
 const PRIMARY_BUTTON_CLASS =
-  'inline-flex h-12 items-center justify-center gap-2 rounded-2xl bg-[#5b1793] px-5 text-sm font-semibold text-white shadow-[0_22px_44px_rgba(91,23,147,0.3)] transition hover:-translate-y-0.5 hover:bg-[#4d1281] disabled:cursor-not-allowed disabled:opacity-60'
+  'inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#4d213f] px-5 text-sm font-semibold text-white shadow-sm transition hover:-translate-y-0.5 hover:bg-[#3d1932] disabled:cursor-not-allowed disabled:opacity-60'
 const SECONDARY_BUTTON_CLASS =
-  'inline-flex h-12 items-center justify-center gap-2 rounded-2xl border border-[#dfccef] bg-white px-5 text-sm font-semibold text-[#5b1793] shadow-[0_16px_36px_rgba(114,73,151,0.08)] transition hover:-translate-y-0.5 hover:border-[#caaaf0] hover:bg-[#fbf8ff] disabled:cursor-not-allowed disabled:opacity-60'
+  'inline-flex h-12 items-center justify-center gap-2 rounded-lg border border-[#dfccef] bg-white px-5 text-sm font-semibold text-[#4d213f] shadow-sm transition hover:-translate-y-0.5 hover:border-[#caaaf0] hover:bg-[#fcf8f2] disabled:cursor-not-allowed disabled:opacity-60'
 
 const createOrderDraft = (order) => ({
   adminNote: order.adminNote || '',
@@ -244,16 +245,16 @@ const matchesQuery = (query, values) => {
 
 function AdminLoader({ label }) {
   return (
-    <main className="min-h-screen bg-[#f6f3fb] px-4 py-8 text-slate-900 sm:px-6 lg:px-8">
+    <main className="min-h-screen bg-[#f5f1eb] px-4 py-8 text-slate-900 sm:px-6 lg:px-8">
       <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-7xl items-center justify-center">
-        <section className="w-full max-w-xl rounded-[32px] border border-white/70 bg-white/90 p-10 text-center shadow-[0_36px_120px_rgba(84,35,122,0.14)] backdrop-blur">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#f1e8fb]">
-            <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#c9a7ec] border-t-[#5b1793]" />
+        <section className="w-full max-w-xl rounded-xl border border-white/70 bg-white/90 p-10 text-center shadow-sm backdrop-blur">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#f1e5d1]">
+            <div className="h-8 w-8 animate-spin rounded-full border-4 border-[#d8c09b] border-t-[#4d213f]" />
           </div>
-          <p className="mt-6 text-sm font-semibold uppercase tracking-[0.28em] text-[#7d668d]">
+          <p className="mt-6 text-sm font-semibold uppercase tracking-[0.28em] text-[#766457]">
             Admin workspace
           </p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-[#2c1639]">{label}</h1>
+          <h1 className="mt-3 text-3xl font-semibold tracking-tight text-[#34252d]">{label}</h1>
           <p className="mt-3 text-sm text-slate-500">
             Synchronizing products, customers, orders, and settings.
           </p>
@@ -266,17 +267,17 @@ function AdminLoader({ label }) {
 function Panel({ actions, children, className = '', description, icon, title }) {
   return (
     <section
-      className={`rounded-[30px] border border-white/70 bg-white/90 p-5 shadow-[0_26px_80px_rgba(94,49,133,0.1)] backdrop-blur sm:p-6 ${className}`}
+      className={`asteria-admin-panel p-5 sm:p-6 ${className}`}
     >
       {(title || description || actions) && (
-        <div className="mb-6 flex flex-col gap-4 border-b border-[#f0e7f7] pb-5 md:flex-row md:items-start md:justify-between">
+        <div className="mb-6 flex flex-col gap-4 border-b border-[#eee6dd] pb-5 md:flex-row md:items-start md:justify-between">
           <div className="min-w-0">
             {icon ? (
-              <span className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f4ecff] text-xl text-[#5b1793]">
+              <span className="mb-4 inline-flex h-12 w-12 items-center justify-center rounded-lg bg-[#f0e5d2] text-xl text-[#4d213f]">
                 <i aria-hidden="true" className={`bi ${icon}`} />
               </span>
             ) : null}
-            {title ? <h2 className="text-xl font-semibold tracking-tight text-[#281535]">{title}</h2> : null}
+            {title ? <h2 className="text-xl font-semibold tracking-tight text-[#34252d]">{title}</h2> : null}
             {description ? <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">{description}</p> : null}
           </div>
           {actions ? <div className="flex shrink-0 flex-wrap items-center gap-3">{actions}</div> : null}
@@ -288,46 +289,18 @@ function Panel({ actions, children, className = '', description, icon, title }) 
 }
 
 function SectionIntro({ eyebrow, title, description, extra }) {
-  return (
-    <section className="relative overflow-hidden rounded-[34px] bg-[#2d123f] px-6 py-7 text-white shadow-[0_34px_120px_rgba(76,24,109,0.28)] sm:px-8">
-      <div className="absolute inset-y-0 right-0 hidden w-64 bg-[radial-gradient(circle_at_center,_rgba(181,135,255,0.35),_transparent_68%)] md:block" />
-      <div className="relative flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-        <div className="max-w-3xl">
-          <p className="text-xs font-semibold uppercase tracking-[0.34em] text-[#d8b7ff]">{eyebrow}</p>
-          <h1 className="mt-3 text-3xl font-semibold tracking-tight sm:text-[2.3rem]">{title}</h1>
-          <p className="mt-3 max-w-2xl text-sm leading-6 text-white/70 sm:text-base">{description}</p>
-        </div>
-        {extra ? <div className="relative z-10 flex flex-wrap gap-3">{extra}</div> : null}
-      </div>
-    </section>
-  )
+  return <section className="asteria-admin-intro"><div><p className="admin-kicker">{eyebrow}</p><h2>{title}</h2><p>{description}</p></div>{extra&&<div className="admin-intro-badges">{extra}</div>}</section>
 }
-
 function StatCard({ icon, label, value }) {
-  return (
-    <article className="rounded-[28px] border border-white/70 bg-white/90 p-5 shadow-[0_24px_70px_rgba(94,49,133,0.1)] backdrop-blur">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-sm font-medium text-slate-500">{label}</p>
-          <strong className="mt-4 block text-3xl font-semibold tracking-tight text-[#24112f]">
-            {value}
-          </strong>
-        </div>
-        <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-[#f4ecff] text-xl text-[#5b1793]">
-          <i aria-hidden="true" className={`bi ${icon}`} />
-        </span>
-      </div>
-    </article>
-  )
+  return <article className="asteria-admin-stat"><div className="admin-stat-top"><span className="admin-stat-icon"><i aria-hidden="true" className={`bi ${icon}`}/></span><span>{label}</span></div><strong>{value}</strong></article>
 }
-
 function EmptyState({ copy, icon, title }) {
   return (
-    <div className="rounded-[28px] border border-dashed border-[#d7c2ec] bg-[#fbf8ff] px-5 py-10 text-center">
-      <span className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl bg-white text-2xl text-[#8c5bc7] shadow-[0_16px_40px_rgba(106,68,141,0.08)]">
+    <div className="rounded-xl border border-dashed border-[#d9c9b4] bg-[#fcf8f2] px-5 py-10 text-center">
+      <span className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-lg bg-white text-2xl text-[#936b42] shadow-sm">
         <i aria-hidden="true" className={`bi ${icon}`} />
       </span>
-      <h3 className="mt-4 text-lg font-semibold text-[#2b1837]">{title}</h3>
+      <h3 className="mt-4 text-lg font-semibold text-[#34252d]">{title}</h3>
       <p className="mt-2 text-sm text-slate-500">{copy}</p>
     </div>
   )
@@ -335,7 +308,7 @@ function EmptyState({ copy, icon, title }) {
 
 function StatusPill({ tone = 'default', children }) {
   const tones = {
-    default: 'border-[#eadcf7] bg-[#f7f1fe] text-[#5b1793]',
+    default: 'border-[#e4dace] bg-[#f5ede2] text-[#4d213f]',
     success: 'border-[#d7eedd] bg-[#eefbf1] text-[#1f6b38]',
     warning: 'border-[#f5e4b8] bg-[#fff8e5] text-[#8d6112]',
     danger: 'border-[#f1d3dc] bg-[#fff1f5] text-[#a11a42]',
@@ -362,15 +335,15 @@ function Field({ children, className = '', label }) {
 
 function ToggleField({ checked, copy, hint, onChange }) {
   return (
-    <label className="flex items-start gap-3 rounded-[24px] border border-[#eadcf7] bg-[#fbf8ff] px-4 py-4 text-sm text-slate-600">
+    <label className="flex items-start gap-3 rounded-lg border border-[#e4dace] bg-[#fcf8f2] px-4 py-4 text-sm text-slate-600">
       <input
         checked={checked}
-        className="mt-1 h-4 w-4 rounded border-[#d7c2ec] text-[#5b1793] focus:ring-[#7c3aed]"
+        className="mt-1 h-4 w-4 rounded border-[#d9c9b4] text-[#4d213f] focus:ring-[#916b43]"
         type="checkbox"
         onChange={onChange}
       />
       <span className="space-y-1">
-        <strong className="block font-semibold text-[#2b1837]">{copy}</strong>
+        <strong className="block font-semibold text-[#34252d]">{copy}</strong>
         {hint ? <span className="block text-xs leading-5 text-slate-500">{hint}</span> : null}
       </span>
     </label>
@@ -379,13 +352,13 @@ function ToggleField({ checked, copy, hint, onChange }) {
 
 function IconActionButton({ disabled, href, icon, label, onClick, tone = 'default' }) {
   const tones = {
-    default: 'border-[#e6d5f5] bg-white text-[#5b1793] hover:border-[#cbaef0] hover:bg-[#fbf8ff]',
+    default: 'border-[#e6d5f5] bg-white text-[#4d213f] hover:border-[#cbaef0] hover:bg-[#fcf8f2]',
     success: 'border-[#d9eddf] bg-white text-[#1f6b38] hover:border-[#bbe3c7] hover:bg-[#f1fbf3]',
     danger: 'border-[#f1d3dc] bg-white text-[#a11a42] hover:border-[#e8b4c4] hover:bg-[#fff2f6]',
     warning: 'border-[#f2e0b0] bg-white text-[#8d6112] hover:border-[#e8cd87] hover:bg-[#fff9ea]',
   }
 
-  const className = `inline-flex h-11 w-11 items-center justify-center rounded-2xl border shadow-[0_14px_34px_rgba(114,73,151,0.08)] transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50 ${
+  const className = `inline-flex h-11 w-11 items-center justify-center rounded-lg border shadow-sm transition hover:-translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-50 ${
     tones[tone] || tones.default
   }`
 
@@ -428,6 +401,8 @@ export function AdminDashboardPage() {
   const [uploadingImage, setUploadingImage] = useState(false)
   const [uploadingFeaturedVideoIndex, setUploadingFeaturedVideoIndex] = useState(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const adminMenuTrigger = useRef(null)
+  const adminMenuClose = useRef(null)
   const [message, setMessage] = useState('')
   const [messageTone, setMessageTone] = useState('success')
   const [query, setQuery] = useState('')
@@ -491,6 +466,8 @@ export function AdminDashboardPage() {
     )
   }
 
+  const hydrateFromEffect = useEffectEvent((response) => hydrateAdminData(response))
+
   const loadAdminData = async () => {
     const response = await api.getAdminBootstrap(token)
     hydrateAdminData(response)
@@ -508,7 +485,7 @@ export function AdminDashboardPage() {
         const response = await api.getAdminBootstrap(token)
 
         if (!ignore) {
-          hydrateAdminData(response)
+          hydrateFromEffect(response)
         }
       } catch (error) {
         if (!ignore) {
@@ -532,17 +509,28 @@ export function AdminDashboardPage() {
     setMenuOpen(false)
   }, [section])
 
+  useEffect(()=>{
+    if(!menuOpen)return
+    const previous=document.body.style.overflow
+    document.body.style.overflow='hidden'
+    adminMenuClose.current?.focus()
+    const close=e=>{if(e.key==='Escape'){setMenuOpen(false);adminMenuTrigger.current?.focus()}}
+    const resize=()=>{if(window.innerWidth>=1024)setMenuOpen(false)}
+    window.addEventListener('keydown',close);window.addEventListener('resize',resize)
+    return()=>{document.body.style.overflow=previous;window.removeEventListener('keydown',close);window.removeEventListener('resize',resize)}
+  },[menuOpen])
+
   const overviewCards = useMemo(
     () => [
-      { icon: 'bi-box-seam', label: 'Products', value: dashboard?.productsCount || 0 },
-      { icon: 'bi-people', label: 'Users', value: dashboard?.usersCount || 0 },
-      { icon: 'bi-truck', label: 'Orders', value: dashboard?.ordersCount || 0 },
-      { icon: 'bi-shield-lock', label: 'Admins', value: dashboard?.adminsCount || admins.length || 0 },
-      { icon: 'bi-wallet2', label: 'Revenue', value: formatCurrency(dashboard?.revenueTotal || 0) },
+      { icon: 'bi-box-seam', label: 'Products', value: dashboard?.productsCount ?? '—' },
+      { icon: 'bi-people', label: 'Users', value: dashboard?.usersCount ?? '—' },
+      { icon: 'bi-truck', label: 'Orders', value: dashboard?.ordersCount ?? '—' },
+      { icon: 'bi-shield-lock', label: 'Admins', value: dashboard?.adminsCount ?? (dashboard ? admins.length : '—') },
+      { icon: 'bi-wallet2', label: 'Order value', value: dashboard ? formatCurrency(dashboard.revenueTotal || 0) : '—' },
       {
         icon: 'bi-hourglass-split',
         label: 'Pending reviews',
-        value: dashboard?.pendingReviewsCount || 0,
+        value: dashboard?.pendingReviewsCount ?? '—',
       },
     ],
     [admins.length, dashboard],
@@ -1151,11 +1139,8 @@ export function AdminDashboardPage() {
 
   const renderOverview = () => (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-        {overviewCards.map((item) => (
-          <StatCard key={item.label} icon={item.icon} label={item.label} value={item.value} />
-        ))}
-      </div>
+      <div className="asteria-admin-stat-grid">{overviewCards.map(item=><StatCard key={item.label} icon={item.icon} label={item.label} value={item.value}/>)}</div>
+      <div className="asteria-admin-panel admin-quick-panel"><div><p className="admin-kicker">QUICK ACTIONS</p><h2>Manage the house</h2></div><div className="admin-quick-grid">{visibleSections.filter(x=>['products','orders','inbox','settings'].includes(x.value)).map(item=><button key={item.value} type="button" onClick={()=>{setSectionValue(item.value);if(item.value==='products')openNewProductEditor()}}><span><i className={`bi ${item.icon}`} aria-hidden="true"/></span><strong>{item.value==='products'?'Add product':item.value==='orders'?'Review orders':item.value==='inbox'?'Open inbox':'Store settings'}</strong><i className="bi bi-arrow-right" aria-hidden="true"/></button>)}</div></div>
 
       <div className="grid gap-6 2xl:grid-cols-[1.1fr_0.9fr]">
         <Panel
@@ -1165,8 +1150,8 @@ export function AdminDashboardPage() {
           title="Recent orders"
         >
           {(dashboard?.recentOrders || []).length > 0 ? (
-            <div className="overflow-hidden rounded-[26px] border border-[#eadcf7] bg-[#fcfaff]">
-              <div className="hidden grid-cols-[60px_minmax(0,1.2fr)_140px_140px_160px] gap-3 border-b border-[#eadcf7] bg-[#f7f1fe] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#7d668d] sm:grid">
+            <div className="overflow-hidden rounded-lg border border-[#e4dace] bg-[#fffdf9]">
+              <div className="hidden grid-cols-[60px_minmax(0,1.2fr)_140px_140px_160px] gap-3 border-b border-[#e4dace] bg-[#f5ede2] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#766457] xl:grid">
                 <span>No.</span>
                 <span>Order</span>
                 <span>Status</span>
@@ -1174,16 +1159,16 @@ export function AdminDashboardPage() {
                 <span>Placed</span>
               </div>
               {(dashboard?.recentOrders || []).map((order, index) => (
-                <article key={order.orderNumber} className="grid gap-3 border-t border-[#f0e7f7] px-4 py-4 first:border-t-0 sm:grid-cols-[60px_minmax(0,1.2fr)_140px_140px_160px] sm:items-center">
-                  <span className="text-sm font-semibold text-[#5b1793]">{index + 1}.</span>
+                <article key={order.orderNumber} className="grid gap-3 border-t border-[#eee6dd] px-4 py-4 first:border-t-0 xl:grid-cols-[34px_minmax(0,1fr)_105px_100px_110px] sm:items-center">
+                  <span className="text-sm font-semibold text-[#4d213f]">{index + 1}.</span>
                   <div className="min-w-0">
-                    <strong className="block truncate text-sm font-semibold text-[#271535]">{order.orderNumber}</strong>
+                    <strong className="block truncate text-sm font-semibold text-[#34252d]">{order.orderNumber}</strong>
                     <p className="mt-1 truncate text-sm text-slate-500">{order.customerName}</p>
                   </div>
                   <div>
                     <StatusPill>{humanizeValue(order.status)}</StatusPill>
                   </div>
-                  <strong className="text-sm font-semibold text-[#271535]">{formatCurrency(order.total)}</strong>
+                  <strong className="text-sm font-semibold text-[#34252d]">{formatCurrency(order.total)}</strong>
                   <span className="text-sm text-slate-500">{formatDate(order.createdAt)}</span>
                 </article>
               ))}
@@ -1200,18 +1185,18 @@ export function AdminDashboardPage() {
           title="Recent users"
         >
           {(dashboard?.recentUsers || []).length > 0 ? (
-            <div className="overflow-hidden rounded-[26px] border border-[#eadcf7] bg-[#fcfaff]">
-              <div className="hidden grid-cols-[60px_minmax(0,1.2fr)_120px_120px] gap-3 border-b border-[#eadcf7] bg-[#f7f1fe] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#7d668d] sm:grid">
+            <div className="overflow-hidden rounded-lg border border-[#e4dace] bg-[#fffdf9]">
+              <div className="hidden grid-cols-[60px_minmax(0,1.2fr)_120px_120px] gap-3 border-b border-[#e4dace] bg-[#f5ede2] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#766457] xl:grid">
                 <span>No.</span>
                 <span>User</span>
                 <span>Status</span>
                 <span>Orders</span>
               </div>
               {(dashboard?.recentUsers || []).map((user, index) => (
-                <article key={user.id} className="grid gap-3 border-t border-[#f0e7f7] px-4 py-4 first:border-t-0 sm:grid-cols-[60px_minmax(0,1.2fr)_120px_120px] sm:items-center">
-                  <span className="text-sm font-semibold text-[#5b1793]">{index + 1}.</span>
+                <article key={user.id} className="grid gap-3 border-t border-[#eee6dd] px-4 py-4 first:border-t-0 xl:grid-cols-[34px_minmax(0,1fr)_105px_90px] sm:items-center">
+                  <span className="text-sm font-semibold text-[#4d213f]">{index + 1}.</span>
                   <div className="min-w-0">
-                    <strong className="block truncate text-sm font-semibold text-[#271535]">{user.email}</strong>
+                    <strong className="block truncate text-sm font-semibold text-[#34252d]">{user.email}</strong>
                     <p className="mt-1 truncate text-sm text-slate-500">{user.fullName}</p>
                   </div>
                   <div>
@@ -1226,6 +1211,7 @@ export function AdminDashboardPage() {
           )}
         </Panel>
       </div>
+      <AdminActivity orders={orders} available={Boolean(dashboard)&&visibleSections.some(x=>x.value==='orders')}/>
     </div>
   )
 
@@ -1243,8 +1229,8 @@ export function AdminDashboardPage() {
         title="Product catalog"
       >
         {filteredProducts.length > 0 ? (
-          <div className="overflow-hidden rounded-[26px] border border-[#eadcf7] bg-[#fcfaff]">
-            <div className="hidden grid-cols-[60px_minmax(0,1.3fr)_120px_120px_120px_110px] gap-3 border-b border-[#eadcf7] bg-[#f7f1fe] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#7d668d] lg:grid">
+          <div className="overflow-hidden rounded-lg border border-[#e4dace] bg-[#fffdf9]">
+            <div className="hidden grid-cols-[60px_minmax(0,1.3fr)_120px_120px_120px_110px] gap-3 border-b border-[#e4dace] bg-[#f5ede2] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#766457] lg:grid">
               <span>No.</span>
               <span>Product</span>
               <span>Category</span>
@@ -1253,18 +1239,18 @@ export function AdminDashboardPage() {
               <span className="text-right">Actions</span>
             </div>
             {filteredProducts.map((product, index) => (
-              <article key={product.id} className={`grid gap-4 border-t border-[#f0e7f7] px-4 py-4 first:border-t-0 lg:grid-cols-[60px_minmax(0,1.3fr)_120px_120px_120px_110px] lg:items-center ${editingProductId === product.id ? 'bg-[#fbf5ff]' : 'bg-transparent'}`}>
-                <span className="text-sm font-semibold text-[#5b1793]">{index + 1}.</span>
+              <article key={product.id} className={`grid gap-4 border-t border-[#eee6dd] px-4 py-4 first:border-t-0 lg:grid-cols-[60px_minmax(0,1.3fr)_120px_120px_120px_110px] lg:items-center ${editingProductId === product.id ? 'bg-[#f6eee2]' : 'bg-transparent'}`}>
+                <span className="text-sm font-semibold text-[#4d213f]">{index + 1}.</span>
                 <div className="min-w-0 flex items-center gap-3">
-                  <img alt={product.name} className="h-14 w-14 rounded-2xl object-cover" src={product.imageUrl} />
+                  <img alt={product.name} className="h-14 w-14 rounded-lg object-cover" src={product.imageUrl} />
                   <div className="min-w-0">
-                    <strong className="block truncate text-sm font-semibold text-[#271535]">{product.name}</strong>
+                    <strong className="block truncate text-sm font-semibold text-[#34252d]">{product.name}</strong>
                     <p className="mt-1 truncate text-sm text-slate-500">{product.badge || 'No badge assigned'}</p>
                     <p className="mt-1 text-xs leading-5 text-slate-500">{truncateDescription(product.description, 110)}</p>
                   </div>
                 </div>
                 <span className="text-sm text-slate-500">{product.category}</span>
-                <strong className="text-sm font-semibold text-[#271535]">{formatCurrency(product.price)}</strong>
+                <strong className="text-sm font-semibold text-[#34252d]">{formatCurrency(product.price)}</strong>
                 <div>
                   <StatusPill tone="slate">Stock {product.stockQuantity}</StatusPill>
                 </div>
@@ -1322,10 +1308,10 @@ export function AdminDashboardPage() {
                 <input className={INPUT_CLASS} name="imageUrl" required type="url" value={productForm.imageUrl} onChange={updateProductForm} />
               </Field>
 
-              <div className="sm:col-span-2 rounded-[24px] border border-dashed border-[#d9c7ee] bg-[#fbf8ff] p-4">
+              <div className="sm:col-span-2 rounded-lg border border-dashed border-[#d9c9b4] bg-[#fcf8f2] p-4">
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
-                    <p className="text-sm font-semibold text-[#291436]">Upload product image</p>
+                    <p className="text-sm font-semibold text-[#34252d]">Upload product image</p>
                     <p className="mt-1 text-xs leading-5 text-slate-500">JPG, PNG, or WEBP up to 4MB. Uploaded files are stored on the server.</p>
                   </div>
                   <label className={SECONDARY_BUTTON_CLASS}>
@@ -1337,7 +1323,7 @@ export function AdminDashboardPage() {
               </div>
 
               {productForm.imageUrl ? (
-                <div className="sm:col-span-2 overflow-hidden rounded-[24px] border border-[#eadcf7] bg-[#fbf8ff]">
+                <div className="sm:col-span-2 overflow-hidden rounded-lg border border-[#e4dace] bg-[#fcf8f2]">
                   <img alt="Product preview" className="h-64 w-full object-cover" src={productForm.imageUrl} />
                 </div>
               ) : null}
@@ -1380,7 +1366,7 @@ export function AdminDashboardPage() {
               actions={
                 <div className="flex items-center gap-2">
                   {order.paymentProofUrl ? (
-                    <IconActionButton href={order.paymentProofUrl} icon="bi-receipt" label="View payment proof" tone="warning" />
+                    <IconActionButton onClick={()=>downloadPaymentProof(order.orderNumber,token,true).catch(error=>{setMessage(error.message);setMessageTone("warning")})} icon="bi-receipt" label="Download payment proof" tone="warning" />
                   ) : null}
                   <IconActionButton
                     disabled={submitting}
@@ -1537,13 +1523,13 @@ export function AdminDashboardPage() {
                   </Field>
                 </div>
 
-                <div className="rounded-[26px] border border-[#f0e7f7] bg-[#fcfaff] p-4">
-                  <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#7d668d]">Items</p>
+                <div className="rounded-lg border border-[#eee6dd] bg-[#fffdf9] p-4">
+                  <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#766457]">Items</p>
                   <div className="mt-3 flex flex-wrap gap-2">
                     {(order.items || []).map((item) => (
                       <span
                         key={`${order.orderNumber}-${item.productId || item.name}`}
-                        className="inline-flex items-center rounded-full bg-white px-3 py-2 text-sm text-slate-600 shadow-[0_12px_32px_rgba(106,68,141,0.08)]"
+                        className="inline-flex items-center rounded-full bg-white px-3 py-2 text-sm text-slate-600 shadow-sm"
                       >
                         {item.quantity}x {item.name}
                       </span>
@@ -1552,19 +1538,19 @@ export function AdminDashboardPage() {
                 </div>
 
                 {(order.trackingEvents || []).length > 0 ? (
-                  <div className="rounded-[26px] border border-[#f0e7f7] bg-[#fcfaff] p-5">
-                    <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#7d668d]">
+                  <div className="rounded-lg border border-[#eee6dd] bg-[#fffdf9] p-5">
+                    <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#766457]">
                       Tracking timeline
                     </p>
                     <div className="mt-4 space-y-4">
                       {(order.trackingEvents || []).map((item) => (
                         <article key={item.id} className="flex gap-4">
                           <div className="flex flex-col items-center">
-                            <span className="mt-1 h-3 w-3 rounded-full bg-[#7c3aed]" />
-                            <span className="mt-2 h-full w-px bg-[#eadcf7]" />
+                            <span className="mt-1 h-3 w-3 rounded-full bg-[#916b43]" />
+                            <span className="mt-2 h-full w-px bg-[#e4dace]" />
                           </div>
                           <div className="pb-4">
-                            <strong className="text-sm font-semibold text-[#281535]">
+                            <strong className="text-sm font-semibold text-[#34252d]">
                               {humanizeValue(item.status)}
                             </strong>
                             <p className="mt-1 text-sm text-slate-500">{item.message}</p>
@@ -1616,8 +1602,8 @@ export function AdminDashboardPage() {
         title="Customer users"
       >
         {filteredUsers.length > 0 ? (
-          <div className="overflow-hidden rounded-[28px] border border-[#eadcf7] bg-[#fcfaff] shadow-[0_20px_44px_rgba(91,23,147,0.06)]">
-            <div className="hidden 2xl:grid grid-cols-[56px_minmax(0,1.35fr)_minmax(0,1.05fr)_120px_120px_220px] gap-4 border-b border-[#eadcf7] bg-[#f7f1fe] px-5 py-4 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#7d668d]">
+          <div className="overflow-hidden rounded-xl border border-[#e4dace] bg-[#fffdf9] shadow-sm">
+            <div className="hidden 2xl:grid grid-cols-[56px_minmax(0,1.35fr)_minmax(0,1.05fr)_120px_120px_220px] gap-4 border-b border-[#e4dace] bg-[#f5ede2] px-5 py-4 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#766457]">
               <span>No.</span>
               <span>Email</span>
               <span>Name</span>
@@ -1628,18 +1614,18 @@ export function AdminDashboardPage() {
             {filteredUsers.map((user, index) => (
               <article
                 key={user.id}
-                className={`border-t border-[#f0e7f7] px-5 py-5 first:border-t-0 ${selectedUserId === user.id ? 'bg-[#fbf5ff]' : 'bg-transparent'}`}
+                className={`border-t border-[#eee6dd] px-5 py-5 first:border-t-0 ${selectedUserId === user.id ? 'bg-[#f6eee2]' : 'bg-transparent'}`}
               >
                 <div className="2xl:hidden">
                   <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-3">
-                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-2xl bg-[#f4eafb] text-sm font-semibold text-[#5b1793]">
+                        <span className="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-[#f4eafb] text-sm font-semibold text-[#4d213f]">
                           {index + 1}
                         </span>
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
-                            <strong className="truncate text-sm font-semibold text-[#271535]">{user.fullName}</strong>
+                            <strong className="truncate text-sm font-semibold text-[#34252d]">{user.fullName}</strong>
                             <StatusPill tone={user.accountStatus === 'suspended' ? 'warning' : 'success'}>
                               {humanizeValue(user.accountStatus)}
                             </StatusPill>
@@ -1649,15 +1635,15 @@ export function AdminDashboardPage() {
                       </div>
 
                       <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-500">
-                        <span className="inline-flex items-center gap-2 rounded-full bg-[#f7f1fe] px-3 py-1.5">
+                        <span className="inline-flex items-center gap-2 rounded-full bg-[#f5ede2] px-3 py-1.5">
                           <i aria-hidden="true" className="bi bi-telephone" />
                           <span>{user.phoneNumber || 'No phone number'}</span>
                         </span>
-                        <span className="inline-flex items-center gap-2 rounded-full bg-[#f7f1fe] px-3 py-1.5">
+                        <span className="inline-flex items-center gap-2 rounded-full bg-[#f5ede2] px-3 py-1.5">
                           <i aria-hidden="true" className="bi bi-bag-check" />
                           <span>{user.ordersCount} order(s)</span>
                         </span>
-                        <span className="inline-flex items-center gap-2 rounded-full bg-[#f7f1fe] px-3 py-1.5 text-[#271535]">
+                        <span className="inline-flex items-center gap-2 rounded-full bg-[#f5ede2] px-3 py-1.5 text-[#34252d]">
                           <i aria-hidden="true" className="bi bi-cash-coin" />
                           <span>{formatCurrency(user.totalSpent || 0)}</span>
                         </span>
@@ -1669,13 +1655,13 @@ export function AdminDashboardPage() {
                 </div>
 
                 <div className="hidden 2xl:grid 2xl:grid-cols-[56px_minmax(0,1.35fr)_minmax(0,1.05fr)_120px_120px_220px] 2xl:items-center 2xl:gap-4">
-                  <span className="text-sm font-semibold text-[#5b1793]">{index + 1}.</span>
+                  <span className="text-sm font-semibold text-[#4d213f]">{index + 1}.</span>
                   <div className="min-w-0">
-                    <strong className="block truncate text-sm font-semibold text-[#271535]">{user.email}</strong>
+                    <strong className="block truncate text-sm font-semibold text-[#34252d]">{user.email}</strong>
                     <p className="mt-1 text-xs text-slate-500">{user.phoneNumber || 'No phone number'}</p>
                   </div>
                   <div className="min-w-0">
-                    <strong className="block truncate text-sm font-semibold text-[#271535]">{user.fullName}</strong>
+                    <strong className="block truncate text-sm font-semibold text-[#34252d]">{user.fullName}</strong>
                     <p className="mt-1 text-xs text-slate-500">{user.ordersCount} order(s)</p>
                   </div>
                   <div>
@@ -1683,7 +1669,7 @@ export function AdminDashboardPage() {
                       {humanizeValue(user.accountStatus)}
                     </StatusPill>
                   </div>
-                  <strong className="text-sm font-semibold text-[#271535]">{formatCurrency(user.totalSpent || 0)}</strong>
+                  <strong className="text-sm font-semibold text-[#34252d]">{formatCurrency(user.totalSpent || 0)}</strong>
                   {renderUserActions(user, 'justify-end')}
                 </div>
               </article>
@@ -1712,7 +1698,7 @@ export function AdminDashboardPage() {
 
               <div className="grid gap-4">
                 <Field label="Email address">
-                  <input className={`${INPUT_CLASS} bg-[#f7f1fe]`} readOnly value={selectedUser.email} />
+                  <input className={`${INPUT_CLASS} bg-[#f5ede2]`} readOnly value={selectedUser.email} />
                 </Field>
                 <Field label="Full name">
                   <input className={INPUT_CLASS} value={selectedUserDraft.fullName} onChange={(event) => updateUserDraft(selectedUser.id, 'fullName', event.target.value)} />
@@ -1849,7 +1835,7 @@ export function AdminDashboardPage() {
               return (
                 <article
                   key={item.id}
-                  className="rounded-[28px] border border-[#f0e7f7] bg-[#fcfaff] p-5 shadow-[0_16px_40px_rgba(102,66,139,0.08)]"
+                  className="rounded-xl border border-[#eee6dd] bg-[#fffdf9] p-5 shadow-sm"
                 >
                   <div className="flex flex-col gap-4 border-b border-[#ece1f7] pb-5 sm:flex-row sm:items-start sm:justify-between">
                     <div>
@@ -1939,8 +1925,8 @@ export function AdminDashboardPage() {
       title="Contact messages"
     >
       {filteredContacts.length > 0 ? (
-        <div className="overflow-hidden rounded-[26px] border border-[#eadcf7] bg-[#fcfaff]">
-          <div className="hidden grid-cols-[60px_180px_minmax(0,0.9fr)_170px_minmax(0,1.3fr)] gap-3 border-b border-[#eadcf7] bg-[#f7f1fe] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#7d668d] xl:grid">
+        <div className="overflow-hidden rounded-lg border border-[#e4dace] bg-[#fffdf9]">
+          <div className="hidden grid-cols-[60px_180px_minmax(0,0.9fr)_170px_minmax(0,1.3fr)] gap-3 border-b border-[#e4dace] bg-[#f5ede2] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#766457] xl:grid">
             <span>No.</span>
             <span>From</span>
             <span>Subject</span>
@@ -1948,13 +1934,13 @@ export function AdminDashboardPage() {
             <span>Message</span>
           </div>
           {filteredContacts.map((contact, index) => (
-            <article key={contact.id} className="grid gap-4 border-t border-[#f0e7f7] px-4 py-4 first:border-t-0 xl:grid-cols-[60px_180px_minmax(0,0.9fr)_170px_minmax(0,1.3fr)] xl:items-start">
-              <span className="text-sm font-semibold text-[#5b1793]">{index + 1}.</span>
+            <article key={contact.id} className="grid gap-4 border-t border-[#eee6dd] px-4 py-4 first:border-t-0 xl:grid-cols-[60px_180px_minmax(0,0.9fr)_170px_minmax(0,1.3fr)] xl:items-start">
+              <span className="text-sm font-semibold text-[#4d213f]">{index + 1}.</span>
               <div className="min-w-0">
-                <strong className="block truncate text-sm font-semibold text-[#271535]">{contact.email}</strong>
+                <strong className="block truncate text-sm font-semibold text-[#34252d]">{contact.email}</strong>
                 <p className="mt-1 truncate text-sm text-slate-500">{contact.fullName}</p>
               </div>
-              <strong className="min-w-0 truncate text-sm font-semibold text-[#271535]">{contact.subject}</strong>
+              <strong className="min-w-0 truncate text-sm font-semibold text-[#34252d]">{contact.subject}</strong>
               <span className="text-sm text-slate-500">{formatDate(contact.createdAt)}</span>
               <p className="text-sm leading-6 text-slate-500">{contact.message}</p>
             </article>
@@ -2057,14 +2043,14 @@ export function AdminDashboardPage() {
               {settingsForm.storefront.featuredVideos.map((video, index) => (
                 <article
                   key={`${video.videoUrl || 'featured-video'}-${index}`}
-                  className="rounded-[28px] border border-[#eadcf7] bg-[#fcfaff] p-4 shadow-[0_20px_60px_rgba(94,49,133,0.08)]"
+                  className="rounded-xl border border-[#e4dace] bg-[#fffdf9] p-4 shadow-sm"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#8c5bc7]">
+                      <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#936b42]">
                         Clip {String(index + 1).padStart(2, '0')}
                       </p>
-                      <h3 className="mt-2 text-lg font-semibold text-[#291436]">
+                      <h3 className="mt-2 text-lg font-semibold text-[#34252d]">
                         {video.title || `Featured film ${index + 1}`}
                       </h3>
                     </div>
@@ -2079,7 +2065,7 @@ export function AdminDashboardPage() {
                     </button>
                   </div>
 
-                  <div className="mt-4 overflow-hidden rounded-[24px] border border-[#eadcf7] bg-[#12081b]">
+                  <div className="mt-4 overflow-hidden rounded-lg border border-[#e4dace] bg-[#12081b]">
                     {video.videoUrl ? (
                       <video
                         className="h-56 w-full object-cover"
@@ -2355,10 +2341,10 @@ export function AdminDashboardPage() {
           'Security controls for your current admin session. Change your password here after first login or any time you need to rotate it.',
       })}
 
-      <div className="rounded-[28px] border border-white/70 bg-white/92 p-5 shadow-[0_22px_60px_rgba(94,49,133,0.1)] backdrop-blur">
+      <div className="rounded-xl border border-white/70 bg-white/92 p-5 shadow-sm backdrop-blur">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#7d668d]">
+            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#766457]">
               Finalize changes
             </p>
             <p className="mt-2 text-sm text-slate-500">
@@ -2379,11 +2365,11 @@ export function AdminDashboardPage() {
   }
 
   return (
-    <main className="min-h-screen overflow-x-hidden bg-[#f6f3fb] text-slate-900">
-      <div className="mx-auto flex w-full max-w-[1700px] min-w-0 gap-4 overflow-x-hidden px-4 py-4 sm:px-6 lg:gap-6 lg:px-8">
+    <main className="asteria-admin min-h-screen overflow-x-hidden text-slate-900">
+      <div className="asteria-admin-frame">
         {menuOpen ? (
           <button
-            className="fixed inset-0 z-30 bg-[#19061f]/55 backdrop-blur-sm lg:hidden"
+            className="fixed inset-0 z-30 bg-[#2e1826]/55 backdrop-blur-sm lg:hidden"
             type="button"
             aria-label="Close navigation"
             onClick={() => setMenuOpen(false)}
@@ -2391,28 +2377,20 @@ export function AdminDashboardPage() {
         ) : null}
 
         <aside
-          className={`fixed inset-y-4 left-4 z-40 flex w-[292px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-[34px] bg-[#250c34] text-white shadow-[0_34px_120px_rgba(50,13,74,0.42)] transition duration-300 lg:sticky lg:top-4 lg:h-[calc(100vh-2rem)] lg:translate-x-0 ${
+          className={`asteria-admin-sidebar fixed inset-y-0 left-0 z-40 flex w-[270px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden bg-[#33202d] text-white transition duration-300 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
             menuOpen ? 'translate-x-0' : '-translate-x-[120%]'
           }`}
         >
-          <div className="absolute inset-x-0 top-0 h-56 bg-[radial-gradient(circle_at_top,_rgba(196,149,255,0.28),_transparent_72%)]" />
+
           <div className="relative flex h-full flex-col">
             <div className="border-b border-white/10 px-6 py-6">
               <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.34em] text-[#d8b7ff]">
-                    Operations desk
-                  </p>
-                  <h2 className="mt-3 text-2xl font-semibold tracking-tight">Luxury control</h2>
-                </div>
-                <span className="inline-flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 text-xl text-white">
-                  <i aria-hidden="true" className="bi bi-stars" />
-                </span>
+                <div className="admin-sidebar-wordmark"><span>A</span><div><strong>ASTERIA</strong><small>STORE OPERATIONS</small></div></div><button ref={adminMenuClose} type="button" className="admin-sidebar-close lg:hidden" onClick={()=>{setMenuOpen(false);adminMenuTrigger.current?.focus()}} aria-label="Close admin navigation"><i className="bi bi-x-lg" aria-hidden="true"/></button>
               </div>
 
-              <div className="mt-6 rounded-[26px] border border-white/10 bg-white/8 p-4 backdrop-blur">
+              <div className="mt-6 rounded-lg border border-white/10 bg-white/8 p-4 backdrop-blur">
                 <div className="flex items-center gap-4">
-                  <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-white/12 text-lg font-semibold">
+                  <div className="flex h-14 w-14 items-center justify-center rounded-lg bg-white/12 text-lg font-semibold">
                     {(admin?.fullName || 'A').slice(0, 1).toUpperCase()}
                   </div>
                   <div className="min-w-0">
@@ -2427,24 +2405,25 @@ export function AdminDashboardPage() {
               </div>
             </div>
 
-            <nav className="flex-1 space-y-2 overflow-y-auto px-4 py-5">
+            <nav className="asteria-admin-nav flex-1 space-y-1 overflow-y-auto px-3 py-4" aria-label="Admin navigation">
               {visibleSections.map((item) => {
                 const active = section === item.value
 
                 return (
                   <button
                     key={item.value}
-                    className={`group flex w-full items-center gap-3 rounded-[22px] px-4 py-3 text-left text-sm font-semibold transition ${
+                    className={`group flex w-full items-center gap-3 rounded-lg px-4 py-3 text-left text-sm font-semibold transition ${
                       active
-                        ? 'bg-white text-[#2b1538] shadow-[0_18px_40px_rgba(31,9,46,0.18)]'
+                        ? 'bg-white text-[#35242e] shadow-sm'
                         : 'text-white/70 hover:bg-white/8 hover:text-white'
                     }`}
+                    aria-current={active?"page":undefined}
                     type="button"
                     onClick={() => setSectionValue(item.value)}
                   >
                     <span
-                      className={`inline-flex h-11 w-11 items-center justify-center rounded-2xl text-lg transition ${
-                        active ? 'bg-[#f3ebff] text-[#5b1793]' : 'bg-white/8 text-white'
+                      className={`inline-flex h-11 w-11 items-center justify-center rounded-lg text-lg transition ${
+                        active ? 'bg-[#f0e5d2] text-[#4d213f]' : 'bg-white/8 text-white'
                       }`}
                     >
                       <i aria-hidden="true" className={`bi ${item.icon}`} />
@@ -2462,7 +2441,7 @@ export function AdminDashboardPage() {
 
             <div className="border-t border-white/10 px-4 py-4">
               <button
-                className="flex h-12 w-full items-center justify-center gap-2 rounded-2xl bg-white/10 text-sm font-semibold text-white transition hover:bg-white/15"
+                className="flex h-12 w-full items-center justify-center gap-2 rounded-lg bg-white/10 text-sm font-semibold text-white transition hover:bg-white/15"
                 type="button"
                 onClick={signOut}
               >
@@ -2473,25 +2452,26 @@ export function AdminDashboardPage() {
           </div>
         </aside>
 
-        <section className="min-w-0 flex-1 overflow-x-hidden">
+        <section className="asteria-admin-main min-w-0 flex-1 overflow-x-hidden">
           <div className="space-y-6">
-            <header className="sticky top-4 z-20 rounded-[30px] border border-white/70 bg-white/85 p-4 shadow-[0_26px_80px_rgba(94,49,133,0.1)] backdrop-blur sm:p-5">
+            <header className="asteria-admin-topbar sticky top-0 z-20">
               <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex min-w-0 items-start gap-3">
                   <button
-                    className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[#eadcf7] bg-[#fbf8ff] text-lg text-[#5b1793] shadow-[0_12px_30px_rgba(114,73,151,0.08)] lg:hidden"
+                    className="inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border border-[#e4dace] bg-[#fcf8f2] text-lg text-[#4d213f] shadow-sm lg:hidden"
                     type="button"
-                    aria-label="Toggle admin navigation"
+                    ref={adminMenuTrigger}
+                    aria-label="Toggle admin navigation" aria-expanded={menuOpen}
                     onClick={() => setMenuOpen((current) => !current)}
                   >
                     <i aria-hidden="true" className={`bi ${menuOpen ? 'bi-x-lg' : 'bi-list'}`} />
                   </button>
 
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-[0.32em] text-[#7d668d]">
-                      Admin workspace
+                    <p className="text-xs font-semibold uppercase tracking-[0.32em] text-[#766457]">
+                      ASTERIA / ADMINISTRATION
                     </p>
-                    <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#281535] sm:text-3xl">
+                    <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#34252d] sm:text-3xl">
                       {activeSectionLabel}
                     </h1>
                     <p className="mt-2 text-sm text-slate-500">
@@ -2502,8 +2482,8 @@ export function AdminDashboardPage() {
 
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   {section !== 'settings' ? (
-                    <label className="flex h-12 min-w-0 items-center gap-3 rounded-2xl border border-[#eadcf7] bg-[#fbf8ff] px-4 text-sm text-slate-500 shadow-[0_12px_30px_rgba(114,73,151,0.08)] sm:min-w-[280px]">
-                      <i aria-hidden="true" className="bi bi-search text-[#7c3aed]" />
+                    <label className="flex h-12 min-w-0 items-center gap-3 rounded-lg border border-[#e4dace] bg-[#fcf8f2] px-4 text-sm text-slate-500 shadow-sm sm:min-w-[280px]">
+                      <i aria-hidden="true" className="bi bi-search text-[#916b43]" />
                       <input
                         className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-slate-400"
                         placeholder={`Search ${activeSectionLabel.toLowerCase()}...`}
@@ -2524,9 +2504,9 @@ export function AdminDashboardPage() {
               title={activeCopy.title}
               extra={
                 <>
-                  <StatusPill tone="slate">{dashboard?.ordersCount || 0} orders</StatusPill>
-                  <StatusPill tone="slate">{dashboard?.usersCount || 0} customers</StatusPill>
-                  <StatusPill tone="slate">{dashboard?.pendingReviewsCount || 0} reviews pending</StatusPill>
+                  <StatusPill tone="slate">{dashboard?.ordersCount ?? '—'} orders</StatusPill>
+                  <StatusPill tone="slate">{dashboard?.usersCount ?? '—'} customers</StatusPill>
+                  <StatusPill tone="slate">{dashboard?.pendingReviewsCount ?? '—'} reviews pending</StatusPill>
                 </>
               }
             />
@@ -2534,7 +2514,7 @@ export function AdminDashboardPage() {
             {message ? (
               <div
                 aria-live={messageTone === 'warning' ? 'assertive' : 'polite'}
-                className={`fixed bottom-5 left-4 right-4 z-50 flex items-start gap-3 rounded-[24px] border px-5 py-4 text-sm shadow-[0_18px_44px_rgba(64,24,97,0.18)] sm:left-auto sm:right-5 sm:max-w-sm ${
+                className={`fixed bottom-5 left-4 right-4 z-50 flex items-start gap-3 rounded-lg border px-5 py-4 text-sm shadow-sm sm:left-auto sm:right-5 sm:max-w-sm ${
                   messageTone === 'warning'
                     ? 'border-[#f3d8b7] bg-[#fff7ed] text-[#8d6112]'
                     : 'border-[#d8eddc] bg-[#f1fbf3] text-[#1f6b38]'

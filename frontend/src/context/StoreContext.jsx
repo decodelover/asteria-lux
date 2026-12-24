@@ -27,7 +27,7 @@ export function StoreProvider({ children }) {
       accountName: '',
       accountNumber: '',
       bankName: '',
-      enabled: true,
+      enabled: false,
       instructions: '',
       maxProofSizeMb: 5,
       proofTypes: [],

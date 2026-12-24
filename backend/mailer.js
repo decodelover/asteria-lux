@@ -427,7 +427,7 @@ const sendBankTransferSubmissionEmail = async ({ order }) => {
   });
 };
 
-const sendBankTransferNotificationEmail = async ({ items, order, proofUrl }) => {
+const sendBankTransferNotificationEmail = async ({ items, order }) => {
   const settings = await getRuntimeSettings();
   const supportEmail = settings.brand.supportEmail || settings.email.supportEmail;
 
@@ -446,7 +446,7 @@ const sendBankTransferNotificationEmail = async ({ items, order, proofUrl }) => 
         <p><strong>Order:</strong> ${order.orderNumber}</p>
         <p><strong>Customer:</strong> ${order.customerName} (${order.customerEmail})</p>
         <p><strong>Total:</strong> ${formatMoney(order.total, settings)}</p>
-        <p><strong>Proof file:</strong> <a href="${proofUrl}">${proofUrl}</a></p>
+        <p>Sign in to the administrator dashboard and open this order to review the private payment proof.</p>
         <ul>
           ${items
             .map(
@@ -458,7 +458,7 @@ const sendBankTransferNotificationEmail = async ({ items, order, proofUrl }) => 
       </div>
     `,
     subject: `Bank transfer proof: ${order.orderNumber}`,
-    text: `A new bank transfer proof was submitted for ${order.orderNumber}. Proof: ${proofUrl}`,
+    text: `A new bank transfer proof was submitted for ${order.orderNumber}. Sign in to the administrator dashboard to review the private payment proof.`,
     to: supportEmail,
   });
 };

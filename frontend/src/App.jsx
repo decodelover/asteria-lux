@@ -3,6 +3,7 @@ import { SiteLayout } from './components/SiteLayout'
 import { useAdminAuth } from './hooks/useAdminAuth'
 import { AdminDashboardPage } from './pages/AdminDashboardPage'
 import { AdminLoginPage } from './pages/AdminLoginPage'
+import { HousePage, ClientCarePage } from './pages/EditorialPages'
 import { MarketplacePage } from './pages/MarketplacePage'
 import { ResetPasswordPage } from './pages/ResetPasswordPage'
 import { VerifyEmailPage } from './pages/VerifyEmailPage'
@@ -82,9 +83,9 @@ function App() {
         <Route element={<MarketplacePage />} index />
         <Route element={<Navigate replace to="/?tab=account&mode=signin" />} path="/auth" />
         <Route element={<Navigate replace to="/?tab=account&mode=signin" />} path="/account" />
-        <Route element={<Navigate replace to="/" />} path="/shop" />
-        <Route element={<Navigate replace to="/" />} path="/about" />
-        <Route element={<Navigate replace to="/" />} path="/contact" />
+        <Route element={<Navigate replace to="/#marketplace-picks" />} path="/shop" />
+        <Route element={<HousePage/>} path="/about" />
+        <Route element={<ClientCarePage/>} path="/contact" />
         <Route element={<ResetPasswordPage />} path="/reset-password" />
         <Route element={<VerifyEmailPage />} path="/verify-email" />
         <Route element={<Navigate replace to="/" />} path="*" />

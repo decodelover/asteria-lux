@@ -444,29 +444,33 @@ const ensureSchema = async () => {
     'CREATE INDEX IF NOT EXISTS idx_payment_attempts_session_id ON payment_attempts (session_id);',
   );
 
-  const adminEmail = String(process.env.ADMIN_EMAIL || 'owner@local-bootstrap.invalid').trim().toLowerCase();
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS uploaded_assets (
+      path TEXT PRIMARY KEY,
+      content_type TEXT NOT NULL,
+      content BYTEA NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+  `);
+
+  // This API is the only public interface to store data. Deny direct API access
+  // by anonymous/authenticated database roles if hosted in Supabase.
+  for (const table of ['products','users','admins','site_settings','newsletter_subscribers','contact_messages','cart_items','orders','payment_attempts','order_items','order_tracking_events','uploaded_assets']) {
+    await db.query(`ALTER TABLE "${table}" ENABLE ROW LEVEL SECURITY;`);
+  }
+
+  const adminEmail = String(process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   const adminName = String(process.env.ADMIN_NAME || 'Store Owner').trim() || 'Store Owner';
   const configuredAdminPassword = String(process.env.ADMIN_PASSWORD || '').trim();
-  const generatedAdminPassword = crypto.randomBytes(18).toString('base64url');
-  const adminPassword = configuredAdminPassword || generatedAdminPassword;
-  const existingAdminResult = await db.query('SELECT id FROM admins WHERE email = $1 LIMIT 1;', [
-    adminEmail,
-  ]);
-
-  if (existingAdminResult.rowCount === 0) {
-    const passwordHash = await hashPassword(adminPassword);
-
-    await db.query(
-      `
-        INSERT INTO admins (full_name, email, password_hash, role, is_active)
-        VALUES ($1, $2, $3, 'owner', true);
-      `,
-      [adminName, adminEmail, passwordHash],
-    );
-
-    if (!configuredAdminPassword) {
-      console.warn(
-        `Owner admin created for ${adminEmail} with a generated one-time password. Set ADMIN_PASSWORD before bootstrap or change it immediately from the admin dashboard. Temporary password: ${generatedAdminPassword}`,
+  if (adminEmail && configuredAdminPassword) {
+    const existingAdminResult = await db.query('SELECT id FROM admins WHERE email = $1 LIMIT 1;', [adminEmail]);
+    if (existingAdminResult.rowCount === 0) {
+      if (configuredAdminPassword.length < 12) throw new Error('Initial admin password must be at least 12 characters.');
+      const passwordHash = await hashPassword(configuredAdminPassword);
+      await db.query(
+        `INSERT INTO admins (full_name, email, password_hash, role, is_active)
+         VALUES ($1, $2, $3, 'owner', true) ON CONFLICT (email) DO NOTHING;`,
+        [adminName, adminEmail, passwordHash],
       );
     }
   }

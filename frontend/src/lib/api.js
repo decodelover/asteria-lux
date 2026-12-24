@@ -1,4 +1,4 @@
-﻿const rawApiBase = (import.meta.env.VITE_API_BASE_URL || '/api').trim()
+const rawApiBase = (import.meta.env.VITE_API_BASE_URL || '/api').trim()
 const API_BASE = rawApiBase.endsWith('/') ? rawApiBase.slice(0, -1) : rawApiBase
 const isAbsolute = /^https?:\/\//i.test(API_BASE)
 
@@ -43,7 +43,22 @@ const request = async (path, options = {}) => {
     throw new Error(payload?.message || 'Request failed.')
   }
 
+  if (payload === null) {
+    throw new Error('The store service is temporarily unavailable. Please try again.')
+  }
+
   return payload
+}
+
+export async function downloadPaymentProof(orderNumber,token,admin=false){
+  if(!token)throw new Error('Sign in to download payment proof.')
+  const response=await fetch(buildUrl(`/${admin?'admin/':''}orders/${encodeURIComponent(orderNumber)}/payment-proof`),{headers:{Authorization:`Bearer ${token}`},cache:'no-store'})
+  if(!response.ok)throw new Error('Payment proof could not be opened.')
+  const blob=await response.blob()
+  if(!['application/pdf','image/jpeg','image/png','application/octet-stream'].includes(blob.type))throw new Error('Unsupported payment proof format.')
+  const url=URL.createObjectURL(blob),link=document.createElement('a')
+  link.href=url;link.download='payment-proof'+(blob.type==='application/pdf'?'.pdf':blob.type==='image/png'?'.png':blob.type==='image/jpeg'?'.jpg':'')
+  document.body.appendChild(link);link.click();link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),1000)
 }
 
 export const api = {

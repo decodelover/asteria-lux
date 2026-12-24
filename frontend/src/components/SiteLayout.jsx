@@ -4,7 +4,7 @@ import { useSiteSettings } from '../hooks/useSiteSettings'
 export function SiteLayout() {
   const { publicSettings } = useSiteSettings()
   const rawWhatsappNumber = String(
-    publicSettings.whatsappNumber || import.meta.env.VITE_WHATSAPP_NUMBER || '2348000000000',
+    publicSettings.whatsappNumber || import.meta.env.VITE_WHATSAPP_NUMBER || '',
   ).replace(/\D/g, '')
   const whatsappNumber = rawWhatsappNumber.startsWith('0')
     ? `234${rawWhatsappNumber.slice(1)}`

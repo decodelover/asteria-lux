@@ -60,6 +60,8 @@ const {
   sendVerificationEmail,
 } = require('./mailer');
 
+const { extensionFor, validateUploadedFile, privateProofFilename } = require('./upload-safety');
+
 const app = express();
 
 const PORT = Number(process.env.PORT || 5000);
@@ -108,6 +110,24 @@ const NON_SPENDABLE_PAYMENT_STATUSES = new Set(['failed']);
 fs.mkdirSync(PAYMENT_PROOFS_DIR, { recursive: true });
 fs.mkdirSync(PRODUCT_IMAGES_DIR, { recursive: true });
 fs.mkdirSync(FEATURED_VIDEOS_DIR, { recursive: true });
+
+// Uploaded media is stored in Postgres, not on Render's temporary filesystem.
+const persistAsset = async (file, assetPath, database = db) => {
+  try {
+    const content = await fs.promises.readFile(file.path);
+    await database.query(
+      'INSERT INTO uploaded_assets (path, content_type, content) VALUES ($1, $2, $3);',
+      [assetPath, file.mimetype, content],
+    );
+  } finally {
+    await fs.promises.rm(file.path, { force: true });
+  }
+};
+
+const readAsset = async (assetPath) => {
+  const result = await db.query('SELECT content_type, content FROM uploaded_assets WHERE path = $1;', [assetPath]);
+  return result.rows[0];
+};
 
 const normalizeSessionId = (value) => {
   const normalized = String(value || '').trim();
@@ -523,7 +543,7 @@ const paymentProofUpload = multer({
       callback(null, PAYMENT_PROOFS_DIR);
     },
     filename: (_req, file, callback) => {
-      const extension = path.extname(file.originalname || '').toLowerCase() || '.bin';
+      const extension = extensionFor(file.mimetype);
       const baseName = sanitizeFilename(path.basename(file.originalname || 'proof', extension));
       callback(null, `${Date.now()}-${randomUUID().split('-')[0]}-${baseName}${extension}`);
     },
@@ -551,7 +571,7 @@ const productImageUpload = multer({
       callback(null, PRODUCT_IMAGES_DIR);
     },
     filename: (_req, file, callback) => {
-      const extension = path.extname(file.originalname || '').toLowerCase() || '.jpg';
+      const extension = extensionFor(file.mimetype);
       const baseName = sanitizeFilename(path.basename(file.originalname || 'product', extension));
       callback(null, `${Date.now()}-${randomUUID().split('-')[0]}-${baseName}${extension}`);
     },
@@ -584,7 +604,7 @@ const featuredVideoUpload = multer({
       callback(null, FEATURED_VIDEOS_DIR);
     },
     filename: (_req, file, callback) => {
-      const extension = path.extname(file.originalname || '').toLowerCase() || '.mp4';
+      const extension = extensionFor(file.mimetype);
       const baseName = sanitizeFilename(path.basename(file.originalname || 'featured-video', extension));
       callback(null, `${Date.now()}-${randomUUID().split('-')[0]}-${baseName}${extension}`);
     },
@@ -1340,7 +1360,7 @@ const getAdminOrders = async (req, client = db) => {
     ...mapOrderRow(row),
     itemCount: row.item_count,
     paymentProofUrl: row.payment_proof_path
-      ? buildPublicAssetUrl(req, row.payment_proof_path)
+      ? buildPublicAssetUrl(req, `/api/admin/orders/${encodeURIComponent(row.order_number)}/payment-proof`)
       : null,
     quantityCount: row.quantity_count,
   }));
@@ -2631,7 +2651,9 @@ api.post(
       return sendApiError(res, 400, 'A product image file is required.');
     }
 
+    if (!validateUploadedFile(req.file)) { fs.rmSync(req.file.path,{force:true}); return sendApiError(res,400,'The uploaded file does not match the selected image type.'); }
     const assetPath = `/uploads/product-images/${req.file.filename}`;
+    await persistAsset(req.file, assetPath);
 
     res.status(201).json({
       imageUrl: buildPublicAssetUrl(req, assetPath),
@@ -2653,7 +2675,9 @@ api.post(
       return sendApiError(res, 400, 'A featured video file is required.');
     }
 
+    if (!validateUploadedFile(req.file)) { fs.rmSync(req.file.path,{force:true}); return sendApiError(res,400,'The uploaded file does not match the selected video type.'); }
     const assetPath = `/uploads/featured-videos/${req.file.filename}`;
+    await persistAsset(req.file, assetPath);
 
     res.status(201).json({
       message: 'Featured video uploaded successfully.',
@@ -3181,7 +3205,7 @@ api.patch(
         {
           ...order,
           paymentProofUrl: current.payment_proof_path
-            ? buildPublicAssetUrl(req, current.payment_proof_path)
+            ? buildPublicAssetUrl(req, `/api/admin/orders/${encodeURIComponent(current.order_number)}/payment-proof`)
             : null,
         },
       ],
@@ -3771,6 +3795,7 @@ api.post(
     if (!req.file) {
       return sendApiError(res, 400, 'Upload a JPG, PNG, or PDF proof of payment to continue.');
     }
+    if (!validateUploadedFile(req.file)) { fs.rmSync(req.file.path,{force:true}); return sendApiError(res,400,'The uploaded file does not match the selected proof type.'); }
 
     const client = await db.getClient();
 
@@ -3794,6 +3819,7 @@ api.post(
       }
 
       const proofPath = `/uploads/payment-proofs/${req.file.filename}`;
+      await persistAsset(req.file, proofPath, client);
       const order = await createOrderRecord({
         client,
         customer,
@@ -3817,14 +3843,14 @@ api.post(
       await client.query('COMMIT');
 
       const mappedOrder = mapOrderRow(order);
-      const proofUrl = buildPublicAssetUrl(req, proofPath);
+      const proofUrl = buildPublicAssetUrl(req, `/api/orders/${encodeURIComponent(mappedOrder.orderNumber)}/payment-proof`);
       const customerMail = await sendBankTransferSubmissionEmail({ order: mappedOrder });
 
       queueMail(() =>
         sendBankTransferNotificationEmail({
           items: snapshot.items,
           order: mappedOrder,
-          proofUrl,
+          proofUrl: null,
         }),
       );
 
@@ -4118,6 +4144,29 @@ api.post(
   }),
 );
 
+const serveOrderProof = async (req, res, administrator = false) => {
+  const number = String(req.params.orderNumber || '').trim().slice(0, 100);
+  const result = await db.query('SELECT user_id, payment_proof_path FROM orders WHERE order_number = $1;', [number]);
+  const row = result.rows[0];
+  const filename = row && privateProofFilename(row.payment_proof_path);
+  if (!filename || (!administrator && String(row.user_id) !== String(req.user.id))) {
+    return sendApiError(res,404,'Payment proof not found.');
+  }
+  res.set('Cache-Control','private, no-store');
+  res.set('X-Content-Type-Options','nosniff');
+  const asset = await readAsset(row.payment_proof_path);
+  if (asset) {
+    res.attachment('payment-proof' + path.extname(filename));
+    return res.type(asset.content_type).send(asset.content);
+  }
+  const filePath = path.join(PAYMENT_PROOFS_DIR,filename);
+  if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) return sendApiError(res,404,'Payment proof not found.');
+  return res.download(filePath,'payment-proof'+path.extname(filename));
+};
+
+api.get('/orders/:orderNumber/payment-proof', requireAuth, handleAsync((req,res)=>serveOrderProof(req,res)));
+api.get('/admin/orders/:orderNumber/payment-proof', requireAdmin, requireAdminCapability('orders'), handleAsync((req,res)=>serveOrderProof(req,res,true)));
+
 api.get(
   '/orders/:orderNumber',
   handleAsync(async (req, res) => {
@@ -4173,7 +4222,37 @@ app.use('/api', (_req, res) => {
   });
 });
 
-app.use('/uploads', express.static(UPLOADS_DIR));
+app.use('/uploads/payment-proofs', (_req,res)=>res.status(404).end());
+const publicMedia = (kind, directory, extensions) => [
+  handleAsync(async (req,res,next)=>{
+    const filename=req.path.slice(1);
+    if(!/^[-a-zA-Z0-9_.]+$/.test(filename)||!extensions.has(path.extname(filename).toLowerCase()))return res.status(404).end();
+    res.set('X-Content-Type-Options','nosniff');
+    const asset=await readAsset(`/uploads/${kind}/${filename}`);
+    if(!asset)return next();
+    const total=asset.content.length;
+    res.set('Accept-Ranges','bytes');
+    res.set('Cache-Control','public, max-age=3600');
+    res.type(asset.content_type);
+    const range=req.headers.range;
+    if(range){
+      const match=/^bytes=(\d*)-(\d*)$/.exec(range);
+      let start=match?.[1]?Number(match[1]):0;
+      let end=match?.[2]?Number(match[2]):total-1;
+      if(match&&!match[1]&&match[2]){start=Math.max(0,total-end);end=total-1;}
+      if(!match||(!match[1]&&!match[2])||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start>end||start>=total){
+        res.set('Content-Range',`bytes */${total}`);return res.status(416).end();
+      }
+      end=Math.min(end,total-1);res.set('Content-Range',`bytes ${start}-${end}/${total}`);
+      return res.status(206).send(asset.content.subarray(start,end+1));
+    }
+    return res.send(asset.content);
+  }),
+  express.static(directory,{dotfiles:'deny',index:false,fallthrough:false}),
+];
+app.use('/uploads/product-images', ...publicMedia('product-images',PRODUCT_IMAGES_DIR,new Set(['.jpg','.jpeg','.png','.webp'])));
+app.use('/uploads/featured-videos', ...publicMedia('featured-videos',FEATURED_VIDEOS_DIR,new Set(['.mp4','.m4v','.mov','.webm'])));
+app.use('/uploads', (_req,res)=>res.status(404).end());
 
 if (hasFrontendBuild) {
   app.use(express.static(FRONTEND_DIST));

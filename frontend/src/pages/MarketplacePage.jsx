@@ -1,11 +1,11 @@
-import { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useDeferredValue, useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AccountDashboard } from '../components/AccountDashboard'
+import { LuxuryHeader, LuxuryHero, LuxuryCollections, LuxuryFooter } from '../components/LuxuryEditorial'
 import { useAuth } from '../hooks/useAuth'
 import { useSiteSettings } from '../hooks/useSiteSettings'
 import { useStore } from '../hooks/useStore'
-import { api } from '../lib/api'
-import { getStoredDeviceContext, setStoredDeviceContext } from '../lib/deviceContext'
+import { api, downloadPaymentProof } from '../lib/api'
 import { formatCurrency } from '../utils/format'
 
 const SORT_OPTIONS = [
@@ -37,48 +37,7 @@ const signUpDefaults = {
   referralCode: '',
 }
 
-const TYPING_HEADLINES = [
-  'What would you love to collect today?',
-  'Discover signature watches, rings, and rare jewelry.',
-  'Curated luxury pieces, delivered with a smoother experience.',
-]
-const FEATURED_VIDEO_ROTATION_MS = 5000
 const PRODUCT_REFRESH_INTERVAL_MS = 15000
-
-const CATEGORY_META = {
-  All: {
-    label: 'All categories',
-  },
-  Bangles: {
-    label: 'Bangles',
-  },
-  Eyewear: {
-    label: 'Eyewear',
-  },
-  Jewelry: {
-    label: 'Jewelry',
-  },
-  Rings: {
-    label: 'Rings',
-  },
-  Watches: {
-    label: 'Watches',
-  },
-}
-
-const createEmptyDeviceContext = () => ({
-  city: '',
-  country: '',
-  latitude: null,
-  locationLabel: '',
-  longitude: null,
-  timezone: '',
-})
-
-const getCategoryMeta = (category) =>
-  CATEGORY_META[category] || {
-    label: category,
-  }
 
 const normalizeReferralCodeInput = (value) =>
   String(value || '')
@@ -114,133 +73,6 @@ const handleInteractiveCardKeyDown = (event, onActivate) => {
     onActivate()
   }
 }
-
-function CategoryIcon({ category }) {
-  const strokeProps = {
-    fill: 'none',
-    stroke: 'currentColor',
-    strokeLinecap: 'round',
-    strokeLinejoin: 'round',
-    strokeWidth: 1.8,
-  }
-
-  if (category === 'All') {
-    return (
-      <svg aria-hidden="true" className="go-category-icon" viewBox="0 0 24 24">
-        <rect {...strokeProps} height="6" rx="1.5" width="6" x="4" y="4" />
-        <rect {...strokeProps} height="6" rx="1.5" width="6" x="14" y="4" />
-        <rect {...strokeProps} height="6" rx="1.5" width="6" x="4" y="14" />
-        <rect {...strokeProps} height="6" rx="1.5" width="6" x="14" y="14" />
-      </svg>
-    )
-  }
-
-  if (category === 'Bangles') {
-    return (
-      <svg aria-hidden="true" className="go-category-icon" viewBox="0 0 24 24">
-        <circle {...strokeProps} cx="9.2" cy="10.6" r="4.4" />
-        <circle {...strokeProps} cx="14.8" cy="13.4" r="4.4" />
-        <circle cx="17.9" cy="7.8" fill="currentColor" r="1.1" stroke="none" />
-      </svg>
-    )
-  }
-
-  if (category === 'Eyewear') {
-    return (
-      <svg aria-hidden="true" className="go-category-icon" viewBox="0 0 24 24">
-        <circle {...strokeProps} cx="8" cy="13" r="3.2" />
-        <circle {...strokeProps} cx="16" cy="13" r="3.2" />
-        <path {...strokeProps} d="M4.8 13H4l-1.2-2.2M19.2 13H20l1.2-2.2M11.2 13h1.6" />
-      </svg>
-    )
-  }
-
-  if (category === 'Jewelry') {
-    return (
-      <svg aria-hidden="true" className="go-category-icon" viewBox="0 0 24 24">
-        <path {...strokeProps} d="M9 5h6l3 4-6 10L6 9l3-4Z" />
-        <path {...strokeProps} d="M9 5l3 4 3-4M6 9h12" />
-      </svg>
-    )
-  }
-
-  if (category === 'Rings') {
-    return (
-      <svg aria-hidden="true" className="go-category-icon" viewBox="0 0 24 24">
-        <circle {...strokeProps} cx="12" cy="14.4" r="4.6" />
-        <path {...strokeProps} d="M12 5.2 14 7.2 12 9.2 10 7.2 12 5.2Z" />
-        <path {...strokeProps} d="M12 9.2v1.6" />
-      </svg>
-    )
-  }
-
-  if (category === 'Watches') {
-    return (
-      <svg aria-hidden="true" className="go-category-icon" viewBox="0 0 24 24">
-        <rect {...strokeProps} height="10" rx="4" width="8.6" x="7.7" y="7" />
-        <path {...strokeProps} d="M10 7V4.6c0-.9.7-1.6 1.6-1.6h.8c.9 0 1.6.7 1.6 1.6V7" />
-        <path {...strokeProps} d="M10 17v2.4c0 .9.7 1.6 1.6 1.6h.8c.9 0 1.6-.7 1.6-1.6V17" />
-        <path {...strokeProps} d="M12 10v2.4l1.8 1.2" />
-      </svg>
-    )
-  }
-
-  return (
-    <svg aria-hidden="true" className="go-category-icon" viewBox="0 0 24 24">
-      <path {...strokeProps} d="m12 4 2 4 4 .5-3 2.8.8 4.2-3.8-2.1L8.2 15.5 9 11.3 6 8.5 10 8l2-4Z" />
-    </svg>
-  )
-}
-
-const getBrowserTimezone = () =>
-  Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-
-const getGreetingForTimezone = (timezone, timeValue = Date.now()) => {
-  const hour = Number(
-    new Intl.DateTimeFormat('en-US', {
-      hour: 'numeric',
-      hour12: false,
-      timeZone: timezone || getBrowserTimezone(),
-    }).format(new Date(timeValue)),
-  )
-
-  if (hour < 12) {
-    return 'Good morning'
-  }
-
-  if (hour < 18) {
-    return 'Good afternoon'
-  }
-
-  return 'Good evening'
-}
-
-const createFallbackDeviceContext = (current = createEmptyDeviceContext()) => {
-  const timezone = current.timezone || getBrowserTimezone()
-  const locationLabel =
-    current.locationLabel ||
-    (timezone.includes('/') ? timezone.split('/').pop().replace(/_/g, ' ') : '')
-
-  return {
-    ...current,
-    locationLabel,
-    timezone,
-  }
-}
-
-const getCurrentPositionAsync = () =>
-  new Promise((resolve, reject) => {
-    if (!navigator.geolocation) {
-      reject(new Error('Geolocation is not supported on this device.'))
-      return
-    }
-
-    navigator.geolocation.getCurrentPosition(resolve, reject, {
-      enableHighAccuracy: false,
-      maximumAge: 10 * 60 * 1000,
-      timeout: 8000,
-    })
-  })
 
 const createSettingsForm = (user) => ({
   defaultAddress: user?.defaultAddress || '',
@@ -278,89 +110,7 @@ function FeaturedVideoShowcase({
   onSelectVideo,
   storeName,
 }) {
-  const videoRef = useRef(null)
   const activeVideo = featuredVideos[activeIndex] || featuredVideos[0] || null
-  const playVideo = () => {
-    const video = videoRef.current
-
-    if (!video) {
-      return Promise.resolve(false)
-    }
-
-    video.autoplay = true
-    video.defaultMuted = true
-    video.muted = true
-    video.playsInline = true
-    video.loop = true
-    video.setAttribute('autoplay', '')
-    video.setAttribute('muted', '')
-    video.setAttribute('playsinline', '')
-    video.setAttribute('webkit-playsinline', 'true')
-    video.setAttribute('x5-playsinline', 'true')
-
-    const playback = video.play()
-
-    if (playback && typeof playback.then === 'function') {
-      return playback.then(() => true).catch(() => false)
-    }
-
-    return Promise.resolve(true)
-  }
-
-  useEffect(() => {
-    if (!activeVideo?.videoUrl) {
-      return undefined
-    }
-
-    const video = videoRef.current
-
-    if (!video) {
-      return undefined
-    }
-
-    const attemptPlayback = () => {
-      playVideo().catch(() => {})
-    }
-
-    const handleVisibilityOrFocus = () => {
-      if (!document.hidden) {
-        attemptPlayback()
-      }
-    }
-
-    const retryTimers = [
-      window.setTimeout(attemptPlayback, 180),
-      window.setTimeout(attemptPlayback, 900),
-      window.setTimeout(attemptPlayback, 1800),
-    ]
-
-    video.load()
-    attemptPlayback()
-    video.addEventListener('loadedmetadata', attemptPlayback)
-    video.addEventListener('loadeddata', attemptPlayback)
-    video.addEventListener('canplay', attemptPlayback)
-    video.addEventListener('canplaythrough', attemptPlayback)
-    document.addEventListener('visibilitychange', handleVisibilityOrFocus)
-    window.addEventListener('focus', handleVisibilityOrFocus)
-    window.addEventListener('pageshow', handleVisibilityOrFocus)
-    window.addEventListener('touchstart', attemptPlayback, { passive: true })
-    window.addEventListener('pointerdown', attemptPlayback, { passive: true })
-    window.addEventListener('keydown', attemptPlayback)
-
-    return () => {
-      video.removeEventListener('loadedmetadata', attemptPlayback)
-      video.removeEventListener('loadeddata', attemptPlayback)
-      video.removeEventListener('canplay', attemptPlayback)
-      video.removeEventListener('canplaythrough', attemptPlayback)
-      document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
-      window.removeEventListener('focus', handleVisibilityOrFocus)
-      window.removeEventListener('pageshow', handleVisibilityOrFocus)
-      window.removeEventListener('touchstart', attemptPlayback)
-      window.removeEventListener('pointerdown', attemptPlayback)
-      window.removeEventListener('keydown', attemptPlayback)
-      retryTimers.forEach((timer) => window.clearTimeout(timer))
-    }
-  }, [activeVideo?.videoUrl])
 
   if (!activeVideo) {
     return null
@@ -371,33 +121,15 @@ function FeaturedVideoShowcase({
       <div className="go-section-head">
         <div>
           <h2>Featured edit</h2>
-          <p className="go-featured-video-kicker">Two to five clips. One luxury story in motion.</p>
+          <p className="go-featured-video-kicker">A closer look at the house collection.</p>
         </div>
-        <span className="go-featured-video-timer">5s slideshow</span>
+        <span className="go-featured-video-timer">THE HOUSE FILM</span>
       </div>
 
       <div className="go-featured-video-grid">
         <article className="go-featured-video-stage">
           <div className="go-featured-video-media">
-            <video
-              key={activeVideo.videoUrl}
-              autoPlay
-              className="go-featured-video-player"
-              controls={false}
-              controlsList="nodownload nofullscreen noremoteplayback"
-              defaultMuted
-              disablePictureInPicture
-              disableRemotePlayback
-              loop
-              muted
-              onClick={() => {
-                playVideo().catch(() => {})
-              }}
-              playsInline
-              preload="auto"
-              ref={videoRef}
-              src={activeVideo.videoUrl}
-            />
+            <video key={activeVideo.videoUrl} className="go-featured-video-player" controls muted playsInline preload="metadata" src={activeVideo.videoUrl} />
             <div className="go-featured-video-overlay">
               <span className="go-offer-badge">Asteria film</span>
               <p className="go-offer-eyebrow">{storeName || 'Asteria Luxury House'}</p>
@@ -438,7 +170,7 @@ function HighlightOffer({ onAddToCart, onOpenProduct, products }) {
   return (
     <section className="go-collection-section">
       <div className="go-section-head">
-        <h2>Collectors Edition</h2>
+        <h2>Featured pieces</h2>
       </div>
 
       <div className="go-collection-grid">
@@ -478,8 +210,6 @@ function HighlightOffer({ onAddToCart, onOpenProduct, products }) {
 }
 
 function ProductTile({ busy, isSaved, onAddToCart, onOpenProduct, onToggleSaved, product }) {
-  const rating = (4.6 + ((product.id % 3) * 0.1)).toFixed(1)
-  const reviews = 12 + product.id * 5
   const revealDelay = `${(product.id % 6) * 55}`
 
   return (
@@ -487,14 +217,11 @@ function ProductTile({ busy, isSaved, onAddToCart, onOpenProduct, onToggleSaved,
       className="go-product-card go-reveal"
       data-reveal
       data-reveal-delay={revealDelay}
-      onClick={() => onOpenProduct(product)}
-      onKeyDown={(event) => handleInteractiveCardKeyDown(event, () => onOpenProduct(product))}
-      role="button"
-      tabIndex={0}
     >
       <div className="go-product-media">
-        <img alt={product.name} className="go-product-image" src={product.imageUrl} />
+        <button type="button" className="lux-product-open" aria-label={`View ${product.name}`} onClick={()=>onOpenProduct(product)}><img alt={product.name} className="go-product-image" src={product.imageUrl} loading="lazy" /></button>
         <button
+          aria-pressed={isSaved}
           aria-label={isSaved ? 'Remove from saved' : 'Save item'}
           className={`go-heart-btn ${isSaved ? 'saved' : ''}`}
           onClick={(event) => {
@@ -505,15 +232,12 @@ function ProductTile({ busy, isSaved, onAddToCart, onOpenProduct, onToggleSaved,
         >
           <i className={`bi ${isSaved ? 'bi-heart-fill' : 'bi-heart'}`} aria-hidden="true" />
         </button>
-        <div className="go-rating-pill">
-          <i className="bi bi-star-fill" aria-hidden="true" />
-          {rating} ({reviews})
-        </div>
+        <span className="lux-stock-badge">{product.stockQuantity>0?'Available':'Sold out'}</span>
       </div>
 
       <div className="go-product-content">
         <p className="go-product-category">{product.category}</p>
-        <h3 className="go-product-title">{product.name}</h3>
+        <h3 className="go-product-title"><button type="button" onClick={()=>onOpenProduct(product)}>{product.name}</button></h3>
         <p className="go-product-summary">{getProductSnippet(product.description, 78)}</p>
         <div className="go-product-footer">
           <div>
@@ -522,6 +246,7 @@ function ProductTile({ busy, isSaved, onAddToCart, onOpenProduct, onToggleSaved,
           </div>
 
           <button
+            aria-label={`Add ${product.name} to bag`}
             className="go-plus-btn"
             disabled={busy || product.stockQuantity === 0}
             onClick={(event) => {
@@ -649,7 +374,7 @@ function AccountPanel({
       <div className="go-auth-shell go-auth-shell--single">
         <div className="go-auth-card go-auth-card--single">
           <div className="go-auth-header">
-            {authMode === 'signin' && <div className="go-auth-hero-mark">{'\u{1F44B}'}</div>}
+            {authMode === 'signin' && <div className="go-auth-hero-mark">A</div>}
             <h2>{authMode === 'signin' ? 'Welcome Back!' : 'Create Account'}</h2>
             <p className="go-auth-subtitle">{authSubtitle}</p>
           </div>
@@ -864,6 +589,7 @@ function CheckoutSheet({
   onSubmit,
   order,
   orderPreviewUrl,
+  proofToken,
   orderTotal,
   paymentConfig,
   paymentMethod,
@@ -873,7 +599,7 @@ function CheckoutSheet({
     return null
   }
 
-  const bankTransferEnabled = paymentConfig?.bankTransfer?.enabled !== false
+  const bankTransferEnabled = Boolean(paymentConfig?.bankTransfer?.enabled)
   const paystackEnabled = Boolean(paymentConfig?.paystack?.enabled)
   const isBankTransfer = paymentMethod === 'bank_transfer'
   const orderIsBankTransfer = order?.paymentMethod === 'bank_transfer'
@@ -925,9 +651,7 @@ function CheckoutSheet({
                   : 'Your payment has been confirmed and your order is now being prepared.'}
               </p>
               {order.paymentProofUrl && (
-                <a href={order.paymentProofUrl} rel="noreferrer" target="_blank">
-                  Open uploaded proof
-                </a>
+                <button className="go-text-link" type="button" onClick={()=>downloadPaymentProof(order.orderNumber,proofToken).catch(()=>window.alert("Payment proof could not be opened."))}>Download uploaded proof</button>
               )}
             </div>
             {orderPreviewUrl && (
@@ -1068,15 +792,15 @@ function CheckoutSheet({
               <div className="go-bank-transfer-panel">
                 <div className="go-bank-transfer-card">
                   <span>Bank</span>
-                  <strong>{paymentConfig?.bankTransfer?.bankName || 'Set BANK_NAME in backend/.env'}</strong>
+                  <strong>{paymentConfig?.bankTransfer?.bankName || 'Bank details unavailable'}</strong>
                 </div>
                 <div className="go-bank-transfer-card">
                   <span>Account name</span>
-                  <strong>{paymentConfig?.bankTransfer?.accountName || 'Set BANK_ACCOUNT_NAME'}</strong>
+                  <strong>{paymentConfig?.bankTransfer?.accountName || 'Unavailable'}</strong>
                 </div>
                 <div className="go-bank-transfer-card">
                   <span>Account number</span>
-                  <strong>{paymentConfig?.bankTransfer?.accountNumber || 'Set BANK_ACCOUNT_NUMBER'}</strong>
+                  <strong>{paymentConfig?.bankTransfer?.accountNumber || 'Unavailable'}</strong>
                 </div>
 
                 <div className="go-transfer-note">
@@ -1336,8 +1060,6 @@ export function MarketplacePage() {
     verifyPaystackCheckout,
   } = useStore()
   const { publicSettings } = useSiteSettings()
-  const headlineOptions =
-    publicSettings.heroHeadlines?.length > 0 ? publicSettings.heroHeadlines : TYPING_HEADLINES
 
   const initialTab = searchParams.get('tab')
   const [activeTab, setActiveTab] = useState(
@@ -1345,21 +1067,13 @@ export function MarketplacePage() {
   )
   const [allProducts, setAllProducts] = useState([])
   const [loadingProducts, setLoadingProducts] = useState(true)
+  const [productError, setProductError] = useState('')
+  const [catalogueRefresh, setCatalogueRefresh] = useState(0)
   const [searchInput, setSearchInput] = useState('')
-  const [selectedCategory, setSelectedCategory] = useState('All')
+  const [selectedCategory, setSelectedCategory] = useState(searchParams.get('category') || 'All')
   const [sortOrder, setSortOrder] = useState('featured')
-  const [sortMenuOpen, setSortMenuOpen] = useState(false)
   const [featuredVideoIndex, setFeaturedVideoIndex] = useState(0)
   const [savedIds, setSavedIds] = useState(() => getStoredFavorites())
-  const [deviceContext, setDeviceContext] = useState(() =>
-    createFallbackDeviceContext(getStoredDeviceContext()),
-  )
-  const [clockTick, setClockTick] = useState(() => Date.now())
-  const [locationStatus, setLocationStatus] = useState('idle')
-  const [typedHeadline, setTypedHeadline] = useState(headlineOptions[0])
-  const [typedHeadlineIndex, setTypedHeadlineIndex] = useState(0)
-  const [typedCharIndex, setTypedCharIndex] = useState(headlineOptions[0].length)
-  const [typingDirection, setTypingDirection] = useState('hold')
   const [flashMessage, setFlashMessage] = useState(null)
   const [bootLoading, setBootLoading] = useState(true)
   const [recentlyAddedProduct, setRecentlyAddedProduct] = useState(null)
@@ -1405,6 +1119,7 @@ export function MarketplacePage() {
     const loadProducts = async ({ silent = false } = {}) => {
       if (!silent) {
         setLoadingProducts(true)
+        setProductError('')
       }
 
       try {
@@ -1412,9 +1127,11 @@ export function MarketplacePage() {
 
         if (!ignore) {
           setAllProducts(response.products || [])
+          setProductError('')
         }
       } catch (error) {
         if (!ignore && !silent) {
+          setProductError('We could not connect to the collection right now. Please try again.')
           setFlashMessage({
             text: error.message || 'Unable to load the collection right now.',
             type: 'warning',
@@ -1452,92 +1169,11 @@ export function MarketplacePage() {
       window.removeEventListener('focus', refreshSilently)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [])
+  }, [catalogueRefresh])
 
   useEffect(() => {
     window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(savedIds))
   }, [savedIds])
-
-  useEffect(() => {
-    setStoredDeviceContext(deviceContext)
-  }, [deviceContext])
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      setClockTick(Date.now())
-    }, 60 * 1000)
-
-    return () => {
-      window.clearInterval(timer)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (user?.lastKnownLocation || user?.lastKnownTimezone) {
-      setDeviceContext((current) =>
-        createFallbackDeviceContext({
-          ...current,
-          city: user.defaultCity || current.city,
-          country: user.defaultCountry || current.country,
-          latitude: user.lastKnownLatitude ?? current.latitude,
-          locationLabel: user.lastKnownLocation || current.locationLabel,
-          longitude: user.lastKnownLongitude ?? current.longitude,
-          timezone: user.lastKnownTimezone || current.timezone,
-        }),
-      )
-    }
-  }, [
-    user?.defaultCity,
-    user?.defaultCountry,
-    user?.lastKnownLatitude,
-    user?.lastKnownLocation,
-    user?.lastKnownLongitude,
-    user?.lastKnownTimezone,
-  ])
-
-  useEffect(() => {
-    const fullText = headlineOptions[typedHeadlineIndex] || headlineOptions[0]
-    let timeout
-
-    if (typingDirection === 'hold') {
-      timeout = window.setTimeout(() => {
-        setTypingDirection('delete')
-      }, 1800)
-    } else if (typingDirection === 'type') {
-      timeout = window.setTimeout(() => {
-        const nextIndex = Math.min(typedCharIndex + 1, fullText.length)
-        setTypedCharIndex(nextIndex)
-        setTypedHeadline(fullText.slice(0, nextIndex))
-
-        if (nextIndex >= fullText.length) {
-          setTypingDirection('hold')
-        }
-      }, 52)
-    } else {
-      timeout = window.setTimeout(() => {
-        const nextIndex = Math.max(typedCharIndex - 1, 0)
-        setTypedCharIndex(nextIndex)
-        setTypedHeadline(fullText.slice(0, nextIndex))
-
-        if (nextIndex === 0) {
-          const nextHeadlineIndex = (typedHeadlineIndex + 1) % headlineOptions.length
-          setTypedHeadlineIndex(nextHeadlineIndex)
-          setTypingDirection('type')
-        }
-      }, 28)
-    }
-
-    return () => {
-      window.clearTimeout(timeout)
-    }
-  }, [headlineOptions, typedCharIndex, typedHeadlineIndex, typingDirection])
-
-  useEffect(() => {
-    setTypedHeadlineIndex(0)
-    setTypedCharIndex(headlineOptions[0].length)
-    setTypedHeadline(headlineOptions[0])
-    setTypingDirection('hold')
-  }, [headlineOptions])
 
   useEffect(() => {
     setSettingsMessage('')
@@ -1571,12 +1207,6 @@ export function MarketplacePage() {
 
     setActiveTab('home')
   }, [searchParams])
-
-  useEffect(() => {
-    if (activeTab !== 'home' && sortMenuOpen) {
-      setSortMenuOpen(false)
-    }
-  }, [activeTab, sortMenuOpen])
 
   useEffect(() => {
     const requestedMode = searchParams.get('mode')
@@ -1784,20 +1414,6 @@ export function MarketplacePage() {
     return ['All', ...names]
   }, [allProducts])
 
-  const greetingText = useMemo(() => {
-    return getGreetingForTimezone(deviceContext.timezone || getBrowserTimezone(), clockTick)
-  }, [clockTick, deviceContext.timezone])
-
-  const locationLabel = useMemo(
-    () =>
-      user?.lastKnownLocation ||
-      deviceContext.locationLabel ||
-      'Worldwide delivery available',
-    [deviceContext.locationLabel, user?.lastKnownLocation],
-  )
-
-  const greetingName = user?.fullName?.split(' ')?.[0] || 'there'
-
   const featuredVideos = useMemo(
     () =>
       Array.isArray(publicSettings.featuredVideos)
@@ -1810,7 +1426,7 @@ export function MarketplacePage() {
 
   const featuredProducts = useMemo(() => {
     const featured = allProducts.filter((product) => product.featured)
-    return (featured.length > 0 ? featured : allProducts).slice(0, 3)
+    return featured.slice(0, 3)
   }, [allProducts])
 
   useEffect(() => {
@@ -1818,20 +1434,6 @@ export function MarketplacePage() {
       featuredVideos.length > 0 ? current % featuredVideos.length : 0,
     )
   }, [featuredVideos.length])
-
-  useEffect(() => {
-    if (activeTab !== 'home' || featuredVideos.length === 0) {
-      return
-    }
-
-    const timer = window.setInterval(() => {
-      setFeaturedVideoIndex((current) => (current + 1) % featuredVideos.length)
-    }, FEATURED_VIDEO_ROTATION_MS)
-
-    return () => {
-      window.clearInterval(timer)
-    }
-  }, [activeTab, featuredVideos.length])
 
   const filteredProducts = useMemo(() => {
     const nextProducts = allProducts.filter((product) => {
@@ -1875,45 +1477,25 @@ export function MarketplacePage() {
     [allProducts, savedIds],
   )
 
-  useEffect(() => {
-    const elements = Array.from(document.querySelectorAll('[data-reveal]'))
+  useEffect(()=>{
+    if(!productDetailOpen&&!checkoutOpen&&!logoutDialogOpen)return
+    const previous=document.body.style.overflow
+    document.body.style.overflow='hidden'
+    const active=document.activeElement
+    const handleKey=event=>{if(event.key==='Escape'){
+      if(logoutDialogOpen)setLogoutDialogOpen(false)
+      else if(productDetailOpen)setProductDetailOpen(false)
+      else if(checkoutOpen&&!checkoutSubmitting)setCheckoutOpen(false)
+    }}
+    document.addEventListener('keydown',handleKey)
+    return()=>{document.body.style.overflow=previous;document.removeEventListener('keydown',handleKey);if(active instanceof HTMLElement)active.focus({preventScroll:true})}
+  },[productDetailOpen,checkoutOpen,logoutDialogOpen,checkoutSubmitting])
 
-    if (elements.length === 0) {
-      return
+  useEffect(()=>{
+    if(activeTab==='home'&&!loadingProducts&&window.location.hash==='#marketplace-picks'){
+      document.getElementById('marketplace-picks')?.scrollIntoView({behavior:'instant',block:'start'})
     }
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        entries.forEach((entry) => {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('is-visible')
-            observer.unobserve(entry.target)
-          }
-        })
-      },
-      {
-        rootMargin: '0px 0px -10% 0px',
-        threshold: 0.12,
-      },
-    )
-
-    elements.forEach((element) => {
-      element.classList.remove('is-visible')
-      const delay = element.getAttribute('data-reveal-delay')
-
-      if (delay) {
-        element.style.setProperty('--go-reveal-delay', `${delay}ms`)
-      } else {
-        element.style.removeProperty('--go-reveal-delay')
-      }
-
-      observer.observe(element)
-    })
-
-    return () => {
-      observer.disconnect()
-    }
-  }, [activeTab, authMode, Boolean(user), filteredProducts.length, cart.items.length, orders.length, savedProducts.length])
+  },[activeTab,loadingProducts])
 
   const setTab = (tab) => {
     if (tab === 'home') {
@@ -1927,45 +1509,6 @@ export function MarketplacePage() {
     setActiveTab(tab)
   }
 
-  const syncDeviceContext = async ({ requestPermission = false } = {}) => {
-    const fallbackContext = createFallbackDeviceContext(deviceContext)
-
-    if (!requestPermission) {
-      setDeviceContext(fallbackContext)
-      return fallbackContext
-    }
-
-    if (
-      fallbackContext.latitude !== null &&
-      fallbackContext.longitude !== null &&
-      fallbackContext.locationLabel
-    ) {
-      setLocationStatus('ready')
-      setDeviceContext(fallbackContext)
-      return fallbackContext
-    }
-
-    setLocationStatus('locating')
-
-    try {
-      const position = await getCurrentPositionAsync()
-      const response = await api.resolveDeviceContext({
-        latitude: position.coords.latitude,
-        longitude: position.coords.longitude,
-        timezone: fallbackContext.timezone,
-      })
-      const resolvedContext = createFallbackDeviceContext(response.deviceContext)
-
-      setDeviceContext(resolvedContext)
-      setLocationStatus('ready')
-      return resolvedContext
-    } catch {
-      setDeviceContext(fallbackContext)
-      setLocationStatus('fallback')
-      return fallbackContext
-    }
-  }
-
   const handleSearchChange = (event) => {
     startTransition(() => {
       setSearchInput(event.target.value)
@@ -1976,13 +1519,12 @@ export function MarketplacePage() {
     startTransition(() => {
       setSelectedCategory(category)
       setActiveTab('home')
-      setSearchParams({})
+      setSearchParams(category==='All'?{}:{category})
     })
   }
 
   const handleSortChange = (nextSort) => {
     setSortOrder(nextSort)
-    setSortMenuOpen(false)
   }
 
   const handleBrowseCollection = () => {
@@ -2254,12 +1796,10 @@ export function MarketplacePage() {
     setAuthSubmitting(true)
 
     try {
-      const currentDeviceContext = await syncDeviceContext({ requestPermission: true })
 
       if (authMode === 'signin') {
         const response = await signIn({
           ...signInForm,
-          deviceContext: currentDeviceContext,
         })
         setSearchParams({ tab: 'account' })
         setAuthMessage(response.message)
@@ -2268,7 +1808,6 @@ export function MarketplacePage() {
         const { confirmPassword: _confirmPassword, ...signUpPayload } = signUpForm
         const response = await signUp({
           ...signUpPayload,
-          deviceContext: currentDeviceContext,
         })
 
         if (response.requiresEmailVerification === false) {
@@ -2418,7 +1957,7 @@ export function MarketplacePage() {
     resetCheckoutState()
     if (!paymentConfig?.paystack?.enabled && !paymentConfig?.bankTransfer?.enabled) {
       setCheckoutError(
-        'No live payment method is configured yet. Add Paystack keys or bank transfer details in backend/.env.',
+        'Online payments are not available at the moment. Please contact the store for assistance.',
       )
     }
     setCheckoutMethod(
@@ -2497,14 +2036,21 @@ export function MarketplacePage() {
 
   const accountLabel = user ? user.fullName.split(' ')[0] : 'Login/Sign up'
   const isGuestAuthView = activeTab === 'account' && !user
-  const showStoreSearch = activeTab === 'home'
-  const appInnerClassName = `go-app-inner ${isGuestAuthView ? 'go-app-inner--auth' : ''}`.trim()
-  const contentShellClassName = `go-content-shell ${
-    isGuestAuthView ? 'go-content-shell--auth' : showStoreSearch ? '' : 'go-content-shell--compact'
-  }`.trim()
-
+  const storeName = publicSettings.storeName || 'Asteria Luxury House'
+  const oldHeadlines = ['What would you love to collect today?', 'Discover signature watches, rings, and rare jewelry.', 'Curated luxury pieces, delivered with a smoother experience.']
+  const configuredHeadline = publicSettings.heroHeadlines?.[0]
+  const headline = configuredHeadline && !oldHeadlines.includes(configuredHeadline) ? configuredHeadline : 'Objects of distinction.'
+  const browseCategory = (category='All') => {
+    handleCategoryChange(category)
+    setSearchInput('')
+    window.setTimeout(()=>document.getElementById('marketplace-picks')?.scrollIntoView({behavior:'smooth',block:'start'}), 80)
+  }
+  const openSearch = () => {
+    setTab('home')
+    window.setTimeout(()=>{document.getElementById('marketplace-picks')?.scrollIntoView({behavior:'smooth',block:'start'});document.getElementById('lux-catalogue-search')?.focus({preventScroll:true})}, 80)
+  }
   return (
-    <>
+    <div className="asteria-storefront">
       {bootLoading && (
         <div className="go-app-loader">
           <div className="go-app-loader__panel">
@@ -2515,181 +2061,30 @@ export function MarketplacePage() {
         </div>
       )}
 
+      <LuxuryHeader storeName={storeName} user={user} activeTab={activeTab} cartCount={cart.summary.itemCount} onTabChange={setTab} onBrowse={browseCategory} onSearch={openSearch}/>
       <main className="go-app-shell">
-        <div className={appInnerClassName}>
-          {!isGuestAuthView && (
-          <section className="go-header-section">
-            <div className="go-user-row">
-              <div className="go-user-profile">
-                <div className="go-user-avatar">
-                  {user ? user.fullName.slice(0, 1).toUpperCase() : 'A'}
-                </div>
-                <div className="go-user-copy">
-                  <p className="go-greeting">{`${greetingText}, ${greetingName}`}</p>
-                  <h1>{user ? user.fullName : publicSettings.storeName || 'Asteria Client'}</h1>
-                </div>
-              </div>
-
-              <div className="go-header-icons">
-                <button aria-label="Saved items" onClick={() => setTab('saved')} type="button">
-                  <i className="bi bi-bookmark-heart" aria-hidden="true" />
-                </button>
-                <button aria-label="Cart" onClick={() => setTab('cart')} type="button">
-                  <i className="bi bi-bag" aria-hidden="true" />
-                  {cart.summary.itemCount > 0 && <span>{cart.summary.itemCount}</span>}
-                </button>
-              </div>
-            </div>
-
-            <div className="go-location-line">
-              <i className="bi bi-geo-alt-fill" aria-hidden="true" />
-              <span>
-                {locationStatus === 'locating'
-                  ? 'Locating your device...'
-                  : locationLabel}
-              </span>
-            </div>
-
-            <h2 className="go-main-title">
-              {typedHeadline}
-              <span className="go-typing-caret" aria-hidden="true" />
-            </h2>
-          </section>
-          )}
-
-          {showStoreSearch && (
-            <section className="go-search-section">
-              <div className="go-search-filter">
-                <div className="go-filter-wrap">
-                  <button
-                    className="go-filter-btn"
-                    onClick={() => setSortMenuOpen((current) => !current)}
-                    type="button"
-                  >
-                    <span className="go-filter-icon">
-                      <i className="bi bi-sliders" aria-hidden="true" />
-                    </span>
-                    Filter
-                  </button>
-
-                  {sortMenuOpen && (
-                    <div className="go-filter-menu">
-                      {SORT_OPTIONS.map((option) => (
-                        <button
-                          key={option.value}
-                          className={sortOrder === option.value ? 'active' : ''}
-                          onClick={() => handleSortChange(option.value)}
-                          type="button"
-                        >
-                          {option.label}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                <label className="go-search-bar">
-                  <i className="bi bi-search" aria-hidden="true" />
-                  <input
-                    placeholder="Search the collection"
-                    type="search"
-                    value={searchInput}
-                    onChange={handleSearchChange}
-                  />
-                </label>
-              </div>
-            </section>
-          )}
-
-          <section className={contentShellClassName}>
+        <div className={`go-app-inner ${isGuestAuthView?'go-app-inner--auth':''}`}>
+          <section className={`go-content-shell ${activeTab==='home'?'lux-home-content':'go-content-shell--compact'}`}>
             {activeTab === 'home' && (
               <>
-                <div data-reveal data-reveal-delay="0">
-                  <FeaturedVideoShowcase
-                    activeIndex={featuredVideoIndex}
-                    featuredVideos={featuredVideos}
-                    onBrowseCollection={handleBrowseCollection}
-                    onSelectVideo={setFeaturedVideoIndex}
-                    storeName={publicSettings.storeName}
-                  />
-                </div>
-
-                <div data-reveal data-reveal-delay="60">
-                  <HighlightOffer
-                    onAddToCart={handleAddToCart}
-                    onOpenProduct={handleOpenProduct}
-                    products={featuredProducts}
-                  />
-                </div>
-
-                <section className="go-chip-section go-reveal" data-reveal data-reveal-delay="90">
-                  <div className="go-section-head">
-                    <h2>Categories</h2>
+                <LuxuryHero headline={headline} onBrowse={browseCategory}/>
+                <LuxuryCollections selectedCategory={selectedCategory} onBrowse={browseCategory} extraCategories={categories}/>
+                {featuredVideos.length>0&&<FeaturedVideoShowcase activeIndex={featuredVideoIndex} featuredVideos={featuredVideos} onBrowseCollection={handleBrowseCollection} onSelectVideo={setFeaturedVideoIndex} storeName={storeName}/>}
+                {featuredProducts.length>0&&<HighlightOffer onAddToCart={handleAddToCart} onOpenProduct={handleOpenProduct} products={featuredProducts}/>}
+                <section id="marketplace-picks" className="lux-catalogue">
+                  <div className="lux-section-heading"><div><p className="lux-kicker-text">SHOP THE EDIT</p><h2>{selectedCategory==='All'?'Discover the collection.':selectedCategory+'.'}</h2></div><span className="lux-catalogue-count">{loadingProducts?'Loading':productError?'Unavailable':`${filteredProducts.length} ${filteredProducts.length===1?'piece':'pieces'}`}</span></div>
+                  <div className="lux-catalogue-controls">
+                    <div className="lux-filter-chips" aria-label="Filter by category">{['All',...Array.from(new Set([...categories.filter(x=>x!=='All'),'Watches','Rings','Jewelry','Bangles','Eyewear']))].map(category=><button type="button" key={category} aria-pressed={selectedCategory===category} onClick={()=>handleCategoryChange(category)} className={selectedCategory===category?'active':''}>{category==='All'?'All pieces':category}</button>)}</div>
+                    <div className="lux-search-sort">
+                      <label className="go-search-bar"><i className="bi bi-search" aria-hidden="true"/><input id="lux-catalogue-search" aria-label="Search the collection" placeholder="Find a piece..." type="search" value={searchInput} onChange={handleSearchChange}/></label>
+                      <label className="lux-sort-label"><span>Sort</span><select aria-label="Sort products" value={sortOrder} onChange={e=>handleSortChange(e.target.value)}>{SORT_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
+                    </div>
                   </div>
-                  <div className="go-chip-row">
-                    {categories.map((category, index) => {
-                      const meta = getCategoryMeta(category)
-
-                      return (
-                      <button
-                        key={category}
-                        aria-label={meta.label}
-                        className={`go-chip go-chip--icon ${selectedCategory === category ? 'active' : ''}`}
-                        onClick={() => handleCategoryChange(category)}
-                        style={{ '--go-chip-delay': `${index * 90}ms` }}
-                        title={meta.label}
-                        type="button"
-                      >
-                        <CategoryIcon category={category} />
-                        <span>{meta.label}</span>
-                      </button>
-                      )
-                    })}
-                  </div>
+                  {loadingProducts?<div className="go-grid">{Array.from({length:4},(_,i)=><div key={i} className="go-product-skeleton"/>)}</div>:productError?<div className="go-empty-state lux-catalogue-empty" role="status"><i className="bi bi-wifi-off" aria-hidden="true"/><h3>Collection temporarily unavailable.</h3><p>{productError}</p><button type="button" className="go-primary-btn" onClick={()=>setCatalogueRefresh(x=>x+1)}>Try again</button></div>:filteredProducts.length===0?<div className="go-empty-state lux-catalogue-empty"><i className="bi bi-gem" aria-hidden="true"/><h3>{selectedCategory==='All'&&!searchInput?'The next edit is coming.':'No matching pieces.'}</h3><p>{selectedCategory==='All'&&!searchInput?'Our online collection will appear here as pieces are made available.':'Try another category or change your search.'}</p>{(selectedCategory!=='All'||searchInput)&&<button type="button" className="go-secondary-btn" onClick={()=>browseCategory('All')}>See all pieces</button>}</div>:<div className="go-grid">{filteredProducts.map(product=><ProductTile key={product.id} busy={busyKey===product.id} isSaved={savedIds.includes(product.id)} onAddToCart={handleAddToCart} onOpenProduct={handleOpenProduct} onToggleSaved={toggleSaved} product={product}/>)}</div>}
                 </section>
-
-                <section className="go-reveal" data-reveal data-reveal-delay="120" id="marketplace-picks">
-                  <div className="go-section-head">
-                    <h2>Our picks</h2>
-                    <button
-                      className="go-text-link"
-                      onClick={() => setSelectedCategory('All')}
-                      type="button"
-                    >
-                      See all
-                    </button>
-                  </div>
-
-                  {loadingProducts ? (
-                    <div className="go-grid">
-                      {Array.from({ length: 4 }).map((_, index) => (
-                        <div key={index} className="go-product-skeleton" />
-                      ))}
-                    </div>
-                  ) : filteredProducts.length === 0 ? (
-                    <div className="go-empty-state">
-                      <i className="bi bi-search" aria-hidden="true" />
-                      <p>No pieces match this search yet.</p>
-                    </div>
-                  ) : (
-                    <div className="go-grid">
-                      {filteredProducts.map((product) => (
-                        <ProductTile
-                          key={product.id}
-                          busy={busyKey === product.id}
-                          isSaved={savedIds.includes(product.id)}
-                          onAddToCart={handleAddToCart}
-                          onOpenProduct={handleOpenProduct}
-                          onToggleSaved={toggleSaved}
-                          product={product}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </section>
+                <section className="lux-house-note"><span aria-hidden="true">✦</span><div><p className="lux-kicker-text">A CONSIDERED APPROACH</p><h2>Luxury is in the detail.</h2><p>Build a collection that feels unmistakably yours. Save the pieces that catch your eye and return whenever you’re ready.</p></div><button type="button" className="go-secondary-btn" onClick={()=>setTab('account')}>{user?'My account':'Create your account'} <i className="bi bi-arrow-right" aria-hidden="true"/></button></section>
               </>
             )}
-
             {activeTab === 'cart' && (
               <section className="go-tab-panel go-reveal" data-reveal data-reveal-delay="40">
                 <div className="go-section-head">
@@ -2713,7 +2108,7 @@ export function MarketplacePage() {
                   </div>
                 ) : (
                   <>
-                    <div className="go-cart-list">
+                    <div className="lux-cart-layout"><div className="go-cart-list">
                       {cart.items.map((item) => (
                         <CartItemCard
                           key={item.productId}
@@ -2752,7 +2147,7 @@ export function MarketplacePage() {
                       <button className="go-primary-btn" onClick={handleRequestCheckout} type="button">
                         Proceed to checkout
                       </button>
-                    </div>
+                    </div></div>
                   </>
                 )}
               </section>
@@ -2820,8 +2215,9 @@ export function MarketplacePage() {
             )}
           </section>
         </div>
+        {activeTab==='home'&&<LuxuryFooter storeName={storeName} supportEmail={publicSettings.supportEmail} supportPhone={publicSettings.supportPhone} onBrowse={browseCategory} onAccount={()=>setTab('account')}/>}
 
-        <nav className="go-bottom-nav">
+        <nav className="go-bottom-nav" aria-label="Mobile navigation">
           <div className="go-bottom-nav-inner">
             {TAB_ITEMS.map((item) => (
               <button
@@ -2888,6 +2284,7 @@ export function MarketplacePage() {
         onSubmit={handleCheckoutSubmit}
         order={confirmedOrder}
         orderPreviewUrl={checkoutPreviewUrl}
+        proofToken={token}
         orderTotal={confirmedOrder ? confirmedOrder.total : cart.summary.total}
         paymentConfig={paymentConfig}
         paymentMethod={checkoutMethod}
@@ -2910,6 +2307,6 @@ export function MarketplacePage() {
         onCancel={handleCancelSignOut}
         onConfirm={handleConfirmSignOut}
       />
-    </>
+    </div>
   )
 }
