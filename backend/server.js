@@ -4297,6 +4297,11 @@ app.use((error, req, res, _next) => {
 const startServer = async () => {
   await ensureSchema();
   await db.testConnection();
+  if (process.env.ASTERIA_IMPORT_SAMPLE_CATALOGUE === 'authorized') {
+    const { importSampleCatalogue } = require('./import-sample-catalogue');
+    const result = await importSampleCatalogue(db);
+    console.log('Sample catalogue import completed:', result);
+  }
 
   app.listen(PORT, () => {
     console.log(`Luxury Store API listening on port ${PORT}`);
