@@ -313,3 +313,95 @@ body {font-family:var(--retail-font)}
   .retail-footer-inner,.retail-footer-bottom{width:calc(100% - 32px)}
 }
 @media(prefers-reduced-motion:reduce){.retail-category-image img,.retail-hero-cta,.retail-text-button{transition:none}}
+
+/* Interactive shop layer. The approved Montserrat, colors, photography and layout
+   are intentionally preserved. Motion never hides content and respects preferences. */
+.retail-carousel{touch-action:pan-y}
+.retail-carousel--edit .retail-carousel-media{inset:0 0 0 45%}
+.retail-carousel--edit .retail-carousel-media picture{inset:0}
+.retail-carousel--edit .retail-carousel-media img{object-position:50% 52%}
+.retail-carousel--edit::after{background:linear-gradient(90deg,#231d1d 0%,#231d1d 37%,#231d1d9c 47%,transparent 70%)}
+.retail-carousel-media{animation:retail-photo-in .6s ease-out}
+.retail-carousel .retail-hero-copy{animation:retail-copy-in .5s ease-out;padding-bottom:98px}
+.retail-carousel-controls{position:absolute;bottom:19px;left:0;display:flex;align-items:center;gap:12px;color:#fff;z-index:1}
+.retail-carousel-dots{display:flex;gap:5px;align-items:center}
+.retail-carousel-dots button{width:37px;height:44px;display:grid;place-items:center;background:none}
+.retail-carousel-dots button span{display:block;background:#ffffff55;width:100%;height:2px;border-radius:2px;transition:background .2s}
+.retail-carousel-dots button[aria-current=true] span{background:#fff;height:3px}
+.retail-carousel-count{font-size:10px;font-weight:550;white-space:nowrap;color:#e6d9ca;letter-spacing:.08em}
+.retail-carousel-arrows{display:flex;align-items:center;gap:6px}
+.retail-carousel-arrows button{height:44px;width:44px;display:grid;place-items:center;background:#ffffff10;border:1px solid #ffffff55;color:#fff;font-size:16px;transition:background .2s}
+.retail-carousel-arrows button:hover{background:#ffffff2e}
+.retail-visible-motion{animation:retail-reveal .55s cubic-bezier(.2,.62,.3,1) backwards}
+.retail-category-card:hover .retail-category-caption i{transform:translate(2px,-2px)}
+.retail-category-caption i,.retail-product-action,.retail-text-button i{transition:transform .2s ease,background .2s ease}
+.retail-text-button:hover i{transform:translateX(3px)}
+.retail-product-action:hover{transform:translateY(-1px)}
+.retail-product-card .retail-product-options{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px;margin-top:10px;align-items:center}
+.retail-product-card .retail-product-options .retail-add-button{background:#342a31;color:#fff;display:flex;align-items:center;justify-content:center;gap:8px;border:none;font-size:11px;font-weight:650;min-height:43px;padding:8px 7px;transition:background .18s}
+.retail-product-card .retail-add-button:hover:not(:disabled){background:#58454f}
+.retail-product-card .retail-add-button:disabled{opacity:.55}
+.retail-product-card .retail-product-detail-button{border:1px solid var(--retail-line);display:flex;align-items:center;justify-content:center;gap:5px;padding:8px;min-height:43px;font-size:10px;font-weight:600;color:#43353b;white-space:nowrap}
+.retail-product-card .retail-product-detail-button:hover{background:#f2eee9}
+.retail-product-card .retail-product-bottom--available{min-height:0;align-items:start;margin-top:9px}
+.retail-stock-caption{font-size:10px;color:#74665e;letter-spacing:.03em}
+.retail-footer .retail-footer-link{display:flex;align-items:center;gap:9px;min-height:36px}
+.retail-footer-link i{font-size:14px;color:#c6b6a6;flex:none}
+.retail-mobile-nav{display:none}
+.asteria-storefront .retail-added-panel{border-radius:5px;border:1px solid #e8e1d9;bottom:20px;grid-template-columns:60px minmax(0,1fr) auto;box-shadow:0 10px 32px #261d2029;padding:15px;gap:12px;animation:retail-bag-in .28s ease-out}
+.retail-added-panel .go-added-sheet__media img{width:60px;height:60px;border-radius:0}
+.retail-added-panel .go-added-sheet__copy p{color:#665a53;font-size:11px}
+.retail-added-panel .go-added-sheet__copy strong{font-size:13px;line-height:1.4}
+.retail-added-panel .retail-added-secondary{font-size:11px;color:#5c4a42;text-decoration:underline;text-underline-offset:4px;min-height:36px;padding:0 10px}
+.retail-added-panel .retail-added-close{height:34px;width:34px;color:#695b53;background:#f4f0ed;display:grid;place-items:center;position:absolute;top:-13px;right:-10px;border:1px solid #dfd7d0}
+#account-order-tracking,#account-order-history{scroll-margin-top:180px}
+.retail-order-actions{display:grid;gap:9px}
+.asteria-storefront .retail-modal-title{text-align:left}
+@keyframes retail-photo-in{from{opacity:.35;transform:scale(1.015)}to{opacity:1;transform:scale(1)}}
+@keyframes retail-copy-in{from{opacity:.7;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes retail-reveal{from{opacity:.5;transform:translateY(12px)}to{opacity:1;transform:none}}
+@keyframes retail-bag-in{from{opacity:.3;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
+@media(max-width:899px){
+  .asteria-storefront{padding-bottom:calc(68px + env(safe-area-inset-bottom,0px))}
+  .retail-mobile-nav{position:fixed;z-index:31;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));left:0;right:0;bottom:0;background:#fff;border-top:1px solid #e2dad1;padding:4px max(7px,env(safe-area-inset-left,0px)) calc(4px + env(safe-area-inset-bottom,0px)) max(7px,env(safe-area-inset-right,0px));box-shadow:0 -5px 18px #2e24210b}
+  .retail-mobile-nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:56px;color:#766b65;font-size:10px;line-height:1.2;font-weight:550;position:relative}
+  .retail-mobile-nav button.active{color:#362b31;font-weight:700}
+  .retail-mobile-nav button.active::before{content:"";height:2px;width:28px;position:absolute;top:0;left:50%;transform:translateX(-50%);background:#a58a72}
+  .retail-mobile-nav-icon{display:grid;place-items:center;width:31px;height:27px;font-size:20px;position:relative}
+  .retail-mobile-nav-badge{position:absolute;right:-5px;top:-4px;border-radius:20px;background:#392b35;color:#fff;height:17px;min-width:17px;line-height:17px;padding:0 3px;font-size:9px;font-weight:650}
+  .asteria-storefront .go-toast{bottom:calc(80px + env(safe-area-inset-bottom,0px));max-width:calc(100% - 24px);font-size:12px;text-align:center}
+  .asteria-storefront .retail-added-panel{bottom:calc(78px + env(safe-area-inset-bottom,0px))}
+  .go-whatsapp-float{bottom:calc(86px + env(safe-area-inset-bottom,0px))!important;width:48px;height:48px;font-size:24px;z-index:32}
+  #account-order-tracking,#account-order-history{scroll-margin-top:117px}
+}
+@media(max-width:600px){
+  .retail-carousel--edit .retail-carousel-media{inset:auto}
+  .retail-carousel--edit .retail-carousel-media picture{inset:auto}
+  .retail-carousel--edit .retail-carousel-media img{object-position:center 50%}
+  .retail-carousel .retail-hero-copy{padding-bottom:77px}
+  .retail-carousel-controls{left:22px;right:22px;bottom:14px;gap:9px}
+  .retail-carousel-count{font-size:9px}
+  .retail-carousel-dots button{width:26px}
+  .retail-carousel-arrows{margin-left:auto;gap:5px}
+  .retail-carousel-arrows button{width:43px;height:43px}
+  .retail-carousel .retail-hero-credit{bottom:0;font-size:7px}
+  .retail-product-card .retail-product-options{grid-template-columns:minmax(0,1fr);gap:4px}
+  .retail-product-card .retail-product-options .retail-add-button{min-height:44px;font-size:11px}
+  .retail-product-card .retail-product-detail-button{min-height:44px;font-size:11px}
+  .asteria-storefront .retail-added-panel{grid-template-columns:52px minmax(0,1fr);text-align:left;padding:12px;gap:9px}
+  .retail-added-panel .go-added-sheet__media img{width:52px;height:52px}
+  .retail-added-panel .go-added-sheet__actions{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:7px}
+  .retail-added-panel .go-added-sheet__actions .retail-added-secondary{grid-column:1/-1;min-height:30px}
+  .retail-added-panel .go-added-sheet__actions .go-primary-btn,.retail-added-panel .go-added-sheet__actions .go-secondary-btn{min-height:44px;font-size:11px}
+}
+@media(prefers-reduced-motion:reduce){
+  .retail-carousel-media,.retail-carousel .retail-hero-copy,.retail-visible-motion,.retail-added-panel{animation:none!important}
+  .retail-category-caption i,.retail-product-action,.retail-text-button i{transition:none!important;transform:none!important}
+}
+.retail-brand-logo{max-width:min(200px,43vw);max-height:57px;width:auto;height:auto;object-fit:contain}
+.retail-menu-top .retail-brand-logo{max-height:47px}
+@media(max-width:600px){.retail-brand-logo{max-height:45px;max-width:145px}}
+.retail-test-checkout{display:flex;gap:9px;align-items:center;font-size:12px;line-height:1.5;font-weight:600;background:#f7f1e5;color:#70572f;border-left:2px solid #bca17b;padding:12px;margin:0 0 10px}
+.retail-tracking-actions{display:grid;gap:6px;justify-items:end;text-align:right;font-size:12px;flex:none}
+.retail-tracking-actions .go-text-link{font-size:11px;min-height:33px;color:#57433c}
+@media(max-width:350px){.retail-carousel-count{display:none}.retail-carousel-dots button{width:29px}.retail-carousel-controls{left:16px;right:16px}.retail-carousel-arrows button{width:44px}}

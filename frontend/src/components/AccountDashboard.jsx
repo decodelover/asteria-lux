@@ -102,6 +102,7 @@ export function AccountDashboard({
   messageTone,
   onFieldChange,
   onResendVerification,
+  onRefreshOrders,
   onSettingsSubmit,
   orders,
   previewUrl,
@@ -206,13 +207,13 @@ export function AccountDashboard({
       )}
 
       <div className="go-dashboard-grid">
-        <section className="go-dashboard-panel">
+        <section id="account-order-tracking" tabIndex={-1} className="go-dashboard-panel">
           <div className="go-panel-head">
             <div>
               <h3>Products tracking</h3>
               <p>Track orders currently moving through payment review, processing, and shipping.</p>
             </div>
-            <span>{formatNumber(activeOrders.length)} active</span>
+            <div className="retail-tracking-actions"><span>{formatNumber(activeOrders.length)} active</span><button type="button" className="go-text-link" onClick={onRefreshOrders}><i className="bi bi-arrow-clockwise" aria-hidden="true"/> Refresh status</button></div>
           </div>
 
           {activeOrders.length === 0 ? (
@@ -396,7 +397,7 @@ export function AccountDashboard({
         </section>
       </div>
 
-      <div className="go-section-head go-section-head--tight">
+      <div id="account-order-history" className="go-section-head go-section-head--tight">
         <h2>Order history</h2>
       </div>
 

@@ -1,7 +1,7 @@
-import { startTransition, useDeferredValue, useEffect, useMemo, useState } from 'react'
+import { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AccountDashboard } from '../components/AccountDashboard'
-import { LuxuryHeader, LuxuryHero, LuxuryCollections, LuxuryFooter } from '../components/LuxuryEditorial'
+import { LuxuryHeader, LuxuryHero, LuxuryCollections, LuxuryFooter, MobileShopNav } from '../components/LuxuryEditorial'
 import { COLLECTIONS } from '../lib/collections'
 import { useAuth } from '../hooks/useAuth'
 import { useSiteSettings } from '../hooks/useSiteSettings'
@@ -40,6 +40,11 @@ const signUpDefaults = {
 
 const PRODUCT_REFRESH_INTERVAL_MS = 15000
 const PAGE_SIZE = 12
+const CHECKOUT_INTENT_KEY = 'asteria-checkout-intent'
+const PAYMENT_RETURN_KEY = 'asteria-payment-return'
+function getSessionValue(key) { try { return window.sessionStorage.getItem(key) } catch { return null } }
+function setSessionValue(key,value) { try { if(value)window.sessionStorage.setItem(key,value);else window.sessionStorage.removeItem(key) } catch { /* browsing session may disallow storage */ } }
+
 
 const isSampleProduct = (product) => /sample|preview/i.test(String(product?.badge || ''))
 const productFallback = (category) => COLLECTIONS.find(item => item.name === category)?.image || '/images/asteria-editorial.webp'
@@ -151,10 +156,12 @@ function FeaturedVideoShowcase({
 function ProductTile({ busy, isSaved, onAddToCart, onOpenProduct, onToggleSaved, product }) {
   const sample = isSampleProduct(product)
   const available = !sample && Number(product.stockQuantity || 0) > 0
+  const handleTap = () => available ? onAddToCart(product.id) : onOpenProduct(product)
+  const tapLabel = available ? `Add ${product.name} to bag` : `View ${product.name}`
   return (
-    <article className="go-product-card retail-product-card">
+    <article className="go-product-card retail-product-card" data-retail-reveal>
       <div className="go-product-media retail-product-media">
-        <button type="button" className="lux-product-open" aria-label={`View ${product.name}`} onClick={()=>onOpenProduct(product)}>
+        <button type="button" className="lux-product-open" aria-label={tapLabel} onClick={handleTap} disabled={available&&busy}>
           <ProductImage product={product} className="go-product-image" loading="lazy" />
         </button>
         <span className={`retail-product-label ${sample?'retail-product-label--sample':''}`}>{sample?'Preview item':available?(product.badge || 'Available'):'Out of stock'}</span>
@@ -164,11 +171,15 @@ function ProductTile({ busy, isSaved, onAddToCart, onOpenProduct, onToggleSaved,
       </div>
       <div className="go-product-content retail-product-content">
         <p className="go-product-category">{product.category}</p>
-        <h3 className="go-product-title"><button type="button" onClick={()=>onOpenProduct(product)}>{product.name}</button></h3>
-        <div className="retail-product-bottom">
+        <h3 className="go-product-title"><button type="button" aria-label={tapLabel} disabled={available&&busy} onClick={handleTap}>{product.name}</button></h3>
+        <div className={`retail-product-bottom ${available?'retail-product-bottom--available':''}`}>
           <p className="go-product-price">{sample?'Not yet for sale':formatCurrency(product.price)}</p>
-          {available?<button className="retail-product-action" aria-label={`Add ${product.name} to bag`} type="button" disabled={busy} onClick={()=>onAddToCart(product.id)}><i className={`bi ${busy?'bi-arrow-repeat animate-spin':'bi-bag-plus'}`} aria-hidden="true"/></button>:<button className="retail-product-action" type="button" aria-label={`View details for ${product.name}`} onClick={()=>onOpenProduct(product)}><i className="bi bi-arrow-up-right" aria-hidden="true"/></button>}
+          {available?<span className="retail-stock-caption">In stock</span>:<button className="retail-product-action" type="button" aria-label={`View details for ${product.name}`} onClick={()=>onOpenProduct(product)}><i className="bi bi-arrow-up-right" aria-hidden="true"/></button>}
         </div>
+        {available&&<div className="retail-product-options">
+          <button className="retail-add-button" type="button" aria-label={`Add ${product.name} to bag now`} disabled={busy} onClick={()=>onAddToCart(product.id)}><i className={`bi ${busy?'bi-arrow-repeat animate-spin':'bi-bag-plus'}`} aria-hidden="true"/>{busy?'Adding…':'Add to bag'}</button>
+          <button className="retail-product-detail-button" type="button" aria-label={`View details for ${product.name}`} onClick={()=>onOpenProduct(product)}><span>Details</span><i className="bi bi-arrow-up-right" aria-hidden="true"/></button>
+        </div>}
       </div>
     </article>
   )
@@ -225,6 +236,7 @@ function AccountPanel({
   messageTone,
   message,
   onAuthModeChange,
+  onRefreshOrders,
   onFieldChange,
   onForgotPassword,
   onReferralBlur,
@@ -264,6 +276,7 @@ function AccountPanel({
         messageTone={messageTone}
         onFieldChange={onSettingsFieldChange}
         onResendVerification={onResendVerification}
+        onRefreshOrders={onRefreshOrders}
         onSettingsSubmit={onSettingsSubmit}
         orders={orders}
         previewUrl={previewUrl}
@@ -493,6 +506,7 @@ function CheckoutSheet({
   onChange,
   onClose,
   onPaymentMethodChange,
+  onTrackOrder,
   onProofChange,
   onSubmit,
   order,
@@ -512,17 +526,17 @@ function CheckoutSheet({
   const isBankTransfer = paymentMethod === 'bank_transfer'
   const orderIsBankTransfer = order?.paymentMethod === 'bank_transfer'
   const submitDisabled =
-    isSubmitting || (isBankTransfer ? !bankTransferEnabled : !paystackEnabled)
+    isSubmitting || Boolean(getSessionValue(PAYMENT_RETURN_KEY)) || (isBankTransfer ? !bankTransferEnabled : !paystackEnabled)
 
   return (
     <div className="go-modal-backdrop">
-      <div className="go-modal-card">
+      <div className="go-modal-card" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
         <div className="go-modal-head">
           <div>
-            <p>{order ? 'Order confirmed' : 'Checkout'}</p>
-            <h2>{order ? order.orderNumber : 'Complete your order'}</h2>
+            <p>{order ? (orderIsBankTransfer?'Order received':'Order confirmed') : 'Checkout'}</p>
+            <h2 id="checkout-title">{order ? order.orderNumber : 'Complete your order'}</h2>
           </div>
-          <button onClick={onClose} type="button">
+          <button aria-label="Close checkout" onClick={onClose} type="button" disabled={isSubmitting}>
             <i className="bi bi-x-lg" aria-hidden="true" />
           </button>
         </div>
@@ -536,7 +550,7 @@ function CheckoutSheet({
                 }`}
                 aria-hidden="true"
               />
-              {orderIsBankTransfer ? 'Proof uploaded for review' : 'Payment verified and order confirmed'}
+              {orderIsBankTransfer ? 'Proof uploaded for review' : paymentConfig?.paystack?.mode==='test'?'Test payment verified — no real charge':'Payment verified and order confirmed'}
             </div>
             <div className="go-order-summary-grid">
               <div className="go-mini-card">
@@ -570,12 +584,11 @@ function CheckoutSheet({
                 </a>
               </div>
             )}
-            <button className="go-primary-btn" onClick={onClose} type="button">
-              Continue shopping
-            </button>
+            <div className="retail-order-actions"><button className="go-primary-btn" onClick={onTrackOrder} type="button"><i className="bi bi-box-seam" aria-hidden="true"/> Track order</button><button className="go-secondary-btn" onClick={onClose} type="button">Return to bag</button></div>
           </div>
         ) : (
           <form className="go-checkout-form" onSubmit={onSubmit}>
+            {paystackEnabled&&paymentConfig?.paystack?.mode==='test'&&!isBankTransfer&&<p className="retail-test-checkout" role="status"><i className="bi bi-shield-check" aria-hidden="true"/> Test checkout — no real charge</p>}
             <div className="go-checkout-banner">
               <strong>Choose how you want to pay</strong>
               <p>
@@ -667,9 +680,9 @@ function CheckoutSheet({
                   <i className="bi bi-credit-card-2-front" aria-hidden="true" />
                 </div>
                 <div>
-                  <strong>Paystack</strong>
+                  <strong>{paymentConfig?.paystack?.mode==='test'?'Paystack — test mode':'Paystack'}</strong>
                   <span>
-                    {paystackEnabled
+                    {paystackEnabled&&paymentConfig?.paystack?.mode==='test'?'Test checkout — no real charge.':paystackEnabled
                       ? 'Continue to a secure hosted card or bank checkout.'
                       : 'Paystack is not configured on this server yet.'}
                   </span>
@@ -970,6 +983,8 @@ export function MarketplacePage() {
     verifyPaystackCheckout,
   } = useStore()
   const { publicSettings } = useSiteSettings()
+  const canCheckout = Boolean(paymentConfig?.paystack?.enabled || paymentConfig?.bankTransfer?.enabled)
+  const paystackTestMode = Boolean(paymentConfig?.paystack?.enabled && paymentConfig?.paystack?.mode==='test')
 
   const initialTab = searchParams.get('tab')
   const [activeTab, setActiveTab] = useState(
@@ -999,15 +1014,16 @@ export function MarketplacePage() {
   const [confirmedOrder, setConfirmedOrder] = useState(null)
   const [checkoutMailDelivered, setCheckoutMailDelivered] = useState(true)
   const [checkoutPreviewUrl, setCheckoutPreviewUrl] = useState('')
-  const [checkoutIntent, setCheckoutIntent] = useState(false)
+  const [checkoutIntent, setCheckoutIntent] = useState(()=>getSessionValue(CHECKOUT_INTENT_KEY)==='1')
+  const addInFlight=useRef(new Set())
+  const verifyingPayment=useRef(null)
   const [checkoutMethod, setCheckoutMethod] = useState('paystack')
   const [checkoutProofFile, setCheckoutProofFile] = useState(null)
   const [checkoutProofName, setCheckoutProofName] = useState('')
-  const [verifyingPaystackReference, setVerifyingPaystackReference] = useState('')
   const [checkoutForm, setCheckoutForm] = useState(() => createCheckoutForm(user))
   const [authMode, setAuthMode] = useState('signin')
   const [authSubmitting, setAuthSubmitting] = useState(false)
-  const [authMessage, setAuthMessage] = useState('')
+  const [authMessage, setAuthMessage] = useState(()=>searchParams.get('section')==='tracking'?'Sign in to view your order status and tracking information.':'')
   const [authMessageTone, setAuthMessageTone] = useState('success')
   const [authPreviewUrl, setAuthPreviewUrl] = useState('')
   const [referralChecking, setReferralChecking] = useState(false)
@@ -1022,6 +1038,9 @@ export function MarketplacePage() {
   const [signInForm, setSignInForm] = useState(signInDefaults)
   const [signUpForm, setSignUpForm] = useState(signUpDefaults)
   const deferredSearch = useDeferredValue(searchInput)
+  const trackingSelected=activeTab==='account'&&searchParams.get('section')==='tracking'
+  const selectedNavTab=trackingSelected?'tracking':activeTab
+  const rememberCheckoutIntent=(value)=>{setSessionValue(CHECKOUT_INTENT_KEY,value?'1':null);setCheckoutIntent(value)}
 
   useEffect(() => {
     let ignore = false
@@ -1176,20 +1195,6 @@ export function MarketplacePage() {
   }, [flashMessage])
 
   useEffect(() => {
-    if (!recentlyAddedProduct) {
-      return
-    }
-
-    const timer = window.setTimeout(() => {
-      setRecentlyAddedProduct(null)
-    }, 4200)
-
-    return () => {
-      window.clearTimeout(timer)
-    }
-  }, [recentlyAddedProduct])
-
-  useEffect(() => {
     if (!productDetailOpen || !selectedProductId) {
       return
     }
@@ -1223,87 +1228,68 @@ export function MarketplacePage() {
   }, [productDetailOpen, selectedProductId])
 
   useEffect(() => {
-    if (!user || !checkoutIntent) {
-      return
-    }
-
+    if (!user || !checkoutIntent || authLoading || cartLoading || !canCheckout || recentlyAddedProduct) return
+    // A callback to verify a payment must not start another checkout.
+    if(searchParams.get('payment')==='paystack'||getSessionValue(PAYMENT_RETURN_KEY))return
+    setSessionValue(CHECKOUT_INTENT_KEY,null)
     setCheckoutIntent(false)
-    setSearchParams({ tab: 'cart' })
+    setSearchParams({tab:'cart'})
     setActiveTab('cart')
-    setFlashMessage({
-      text: 'You are signed in. Continue with checkout.',
-      type: 'success',
-    })
+    if(!cart.summary.itemCount)return
+    setCheckoutMethod(paymentConfig?.paystack?.enabled?'paystack':'bank_transfer')
+    setCheckoutError('')
+    setConfirmedOrder(null)
+    setFlashMessage({text:'You are signed in. Continue with checkout.',type:'success'})
     setCheckoutOpen(true)
-  }, [checkoutIntent, setSearchParams, user])
+  },[checkoutIntent,user,authLoading,cartLoading,canCheckout,paymentConfig,cart.summary.itemCount,recentlyAddedProduct,searchParams,setSearchParams])
 
   useEffect(() => {
-    if (paymentConfig?.paystack?.enabled || !paymentConfig?.bankTransfer?.enabled) {
-      return
-    }
-
-    setCheckoutMethod('bank_transfer')
+    if (!paymentConfig?.paystack?.enabled && paymentConfig?.bankTransfer?.enabled) setCheckoutMethod('bank_transfer')
   }, [paymentConfig])
 
   useEffect(() => {
-    const payment = searchParams.get('payment')
-    const reference = searchParams.get('reference')
-
-    if (payment !== 'paystack' || !reference || authLoading || verifyingPaystackReference === reference) {
-      return
-    }
-
-    if (!user || !token) {
-      setCheckoutIntent(true)
+    const callback = searchParams.get('payment')==='paystack' ? searchParams.get('reference') : null
+    const reference=callback||getSessionValue(PAYMENT_RETURN_KEY)
+    if(!reference||reference.length>180||authLoading||verifyingPayment.current===reference)return
+    if(callback)setSessionValue(PAYMENT_RETURN_KEY,reference)
+    if(!user||!token){
       setAuthMode('signin')
-      setAuthMessage('Sign in to complete Paystack payment verification for your order.')
+      setAuthMessage('Sign in to complete verification of your existing Paystack payment.')
       setAuthMessageTone('warning')
       setAuthPreviewUrl('')
       setActiveTab('account')
-      setSearchParams({ tab: 'account', mode: 'signin' })
+      if(searchParams.get('tab')!=='account'||searchParams.get('reference')!==reference)setSearchParams({tab:'account',mode:'signin',payment:'paystack',reference},{replace:true})
       return
     }
-
+    verifyingPayment.current=reference
     setCheckoutOpen(true)
     setCheckoutSubmitting(true)
     setCheckoutError('')
-    setVerifyingPaystackReference(reference)
+    verifyPaystackCheckout({reference,token}).then(async response=>{
+      setSessionValue(PAYMENT_RETURN_KEY,null)
+      setSessionValue(CHECKOUT_INTENT_KEY,null)
+      setCheckoutIntent(false)
+      setConfirmedOrder(response.order)
+      setCheckoutMailDelivered(response.mailDelivered!==false)
+      setCheckoutPreviewUrl(response.mailPreviewUrl||'')
+      setCheckoutMethod(response.order.paymentMethod||'paystack')
+      setFlashMessage({text:response.message||'Payment verified and order placed successfully.',type:response.mailDelivered===false?'warning':'success'})
+      await refreshProfile(token).catch(()=>{})
+    }).catch(error=>{
+      setCheckoutError((error.message||'Unable to verify this Paystack payment yet.')+' Refresh this page to retry verification. Do not pay again.')
+      setFlashMessage({text:'Payment verification is incomplete. Do not pay again.',type:'warning'})
+    }).finally(()=>{
+      setCheckoutSubmitting(false)
+      setActiveTab('cart')
+      setSearchParams({tab:'cart'},{replace:true})
+    })
+  },[authLoading,refreshProfile,searchParams,setSearchParams,token,user,verifyPaystackCheckout])
 
-    verifyPaystackCheckout({ reference, token })
-      .then(async (response) => {
-        setConfirmedOrder(response.order)
-        setCheckoutMailDelivered(response.mailDelivered !== false)
-        setCheckoutPreviewUrl(response.mailPreviewUrl || '')
-        setCheckoutMethod(response.order.paymentMethod || 'paystack')
-        setFlashMessage({
-          text: response.message || 'Payment verified and order placed successfully.',
-          type: response.mailDelivered === false ? 'warning' : 'success',
-        })
-        await refreshProfile(token).catch(() => {})
-      })
-      .catch((error) => {
-        setCheckoutError(error.message || 'Unable to verify this Paystack payment yet.')
-        setFlashMessage({
-          text: error.message || 'Unable to verify this Paystack payment yet.',
-          type: 'warning',
-        })
-      })
-      .finally(() => {
-        setCheckoutSubmitting(false)
-        setVerifyingPaystackReference('')
-        setActiveTab('cart')
-        setSearchParams({ tab: 'cart' })
-      })
-  }, [
-    authLoading,
-    refreshProfile,
-    searchParams,
-    setSearchParams,
-    token,
-    user,
-    verifyPaystackCheckout,
-    verifyingPaystackReference,
-  ])
+  useEffect(()=>{
+    if(!trackingSelected||!user||authLoading)return
+    const timer=window.setTimeout(()=>{const tracking=document.getElementById('account-order-tracking');tracking?.scrollIntoView({behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth',block:'start'});tracking?.focus({preventScroll:true})},80)
+    return()=>window.clearTimeout(timer)
+  },[trackingSelected,user,authLoading])
 
   const categories = useMemo(() => {
     const names = Array.from(new Set(allProducts.map((product) => product.category)))
@@ -1369,17 +1355,35 @@ export function MarketplacePage() {
   )
 
   useEffect(()=>{
+    if(window.matchMedia('(prefers-reduced-motion: reduce)').matches||!('IntersectionObserver' in window))return
+    const observer=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){entry.target.classList.add('retail-visible-motion');observer.unobserve(entry.target)}}},{threshold:.1})
+    document.querySelectorAll('[data-retail-reveal]:not(.retail-visible-motion)').forEach(element=>observer.observe(element))
+    return()=>observer.disconnect()
+  },[activeTab,visibleCount,filteredProducts,savedProducts,loadingProducts])
+
+  useEffect(()=>{
     if(!productDetailOpen&&!checkoutOpen&&!logoutDialogOpen)return
     const previous=document.body.style.overflow
     document.body.style.overflow='hidden'
     const active=document.activeElement
-    const handleKey=event=>{if(event.key==='Escape'){
-      if(logoutDialogOpen)setLogoutDialogOpen(false)
-      else if(productDetailOpen)setProductDetailOpen(false)
-      else if(checkoutOpen&&!checkoutSubmitting)setCheckoutOpen(false)
-    }}
+    const getDialog=()=>Array.from(document.querySelectorAll('.go-modal-card[aria-modal="true"]')).at(-1)
+    const getFocusable=()=>Array.from(getDialog()?.querySelectorAll('button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex="0"]')||[]).filter(element=>element.getClientRects().length)
+    const frame=window.requestAnimationFrame(()=>{const dialog=getDialog();if(dialog&&!dialog.contains(document.activeElement))getFocusable()[0]?.focus({preventScroll:true})})
+    const handleKey=event=>{
+      if(event.key==='Tab'){
+        const items=getFocusable(),first=items[0],last=items.at(-1)
+        if(!first)return
+        if(event.shiftKey&&(document.activeElement===first||!getDialog()?.contains(document.activeElement))){event.preventDefault();last?.focus()}
+        else if(!event.shiftKey&&(document.activeElement===last||!getDialog()?.contains(document.activeElement))){event.preventDefault();first.focus()}
+      }
+      if(event.key==='Escape'){
+        if(logoutDialogOpen)setLogoutDialogOpen(false)
+        else if(productDetailOpen)setProductDetailOpen(false)
+        else if(checkoutOpen&&!checkoutSubmitting)setCheckoutOpen(false)
+      }
+    }
     document.addEventListener('keydown',handleKey)
-    return()=>{document.body.style.overflow=previous;document.removeEventListener('keydown',handleKey);if(active instanceof HTMLElement)active.focus({preventScroll:true})}
+    return()=>{window.cancelAnimationFrame(frame);document.body.style.overflow=previous;document.removeEventListener('keydown',handleKey);if(active instanceof HTMLElement&&active.isConnected)active.focus({preventScroll:true})}
   },[productDetailOpen,checkoutOpen,logoutDialogOpen,checkoutSubmitting])
 
   useEffect(()=>{
@@ -1389,19 +1393,26 @@ export function MarketplacePage() {
   },[activeTab,loadingProducts])
 
   const setTab = (tab) => {
+    setRecentlyAddedProduct(null)
+    if(tab!=='account'&&tab!=='tracking'&&!user&&checkoutIntent)rememberCheckoutIntent(false)
     if (tab === 'home') {
       setSearchParams({})
       setSearchInput('')
       setVisibleCount(PAGE_SIZE)
-      window.scrollTo({top:0, behavior:'instant'})
+    } else if (tab === 'tracking') {
+      setAuthMode('signin')
+      if(!user){setAuthMessage('Sign in to view your order status and tracking information.');setAuthMessageTone('success');setAuthPreviewUrl('')}
+      setSearchParams({tab:'account',mode:'signin',section:'tracking'})
+      setActiveTab('account')
+      window.scrollTo({top:0,behavior:'instant'})
+      return
     } else if (tab === 'account') {
-      setSearchParams({ tab, mode: authMode })
+      setSearchParams({tab,mode:authMode})
     } else {
-      setSearchParams({ tab })
+      setSearchParams({tab})
     }
-
     setActiveTab(tab)
-    if(tab !== 'home') window.scrollTo({top:0, behavior:'instant'})
+    window.scrollTo({top:0,behavior:'instant'})
   }
 
   const handleSearchChange = (event) => {
@@ -1456,7 +1467,8 @@ export function MarketplacePage() {
 
   const handleAddToCart = async (productId, options = {}) => {
     const item = allProducts.find(product => product.id === productId) || selectedProduct
-    if (isSampleProduct(item)) return null
+    if (!item || isSampleProduct(item) || Number(item.stockQuantity || 0) <= 0 || addInFlight.current.has(productId))return null
+    addInFlight.current.add(productId)
     const {
       flashText = 'Item added to cart.',
       showAddedSheet = true,
@@ -1472,10 +1484,7 @@ export function MarketplacePage() {
         setRecentlyAddedProduct(null)
       }
 
-      setFlashMessage({
-        text: flashText,
-        type: 'success',
-      })
+      if(!showAddedSheet)setFlashMessage({text:flashText,type:'success'})
       return response
     } catch (error) {
       setFlashMessage({
@@ -1483,7 +1492,7 @@ export function MarketplacePage() {
         type: 'warning',
       })
       return null
-    }
+    } finally { addInFlight.current.delete(productId) }
   }
 
   const handleProceedToCheckout = async (product) => {
@@ -1699,7 +1708,7 @@ export function MarketplacePage() {
         const response = await signIn({
           ...signInForm,
         })
-        setSearchParams({ tab: 'account' })
+        if(!checkoutIntent&&!getSessionValue(PAYMENT_RETURN_KEY)){const next=new URLSearchParams(searchParams);next.set('tab','account');next.delete('mode');next.delete('reset');next.delete('verified');setSearchParams(next)}
         setAuthMessage(response.message)
         setAuthMessageTone('success')
       } else {
@@ -1709,8 +1718,7 @@ export function MarketplacePage() {
         })
 
         if (response.requiresEmailVerification === false) {
-          setSearchParams({ tab: 'account' })
-          setActiveTab('account')
+          if(!checkoutIntent&&!getSessionValue(PAYMENT_RETURN_KEY)){const next=new URLSearchParams(searchParams);next.set('tab','account');next.delete('mode');setSearchParams(next);setActiveTab('account')}
           setAuthMessage(response.message || 'Account created successfully. Welcome to your dashboard.')
           setAuthMessageTone('success')
           setAuthPreviewUrl('')
@@ -1725,6 +1733,7 @@ export function MarketplacePage() {
 
         verificationParams.set('email', signUpForm.email)
         verificationParams.set('sent', '1')
+        if(trackingSelected)verificationParams.set('section','tracking')
 
         if (response.mailMode) {
           verificationParams.set('mailMode', response.mailMode)
@@ -1825,7 +1834,8 @@ export function MarketplacePage() {
       setSettingsForm(createSettingsForm(null))
       setCheckoutForm(createCheckoutForm(null))
       setCheckoutOpen(false)
-      setCheckoutIntent(false)
+      rememberCheckoutIntent(false)
+      setSessionValue(PAYMENT_RETURN_KEY,null)
       resetCheckoutState()
       setSearchParams({ tab: 'account', mode: 'signin' })
       setFlashMessage({
@@ -1838,17 +1848,21 @@ export function MarketplacePage() {
   }
 
   const handleRequestCheckout = () => {
+    if(getSessionValue(PAYMENT_RETURN_KEY)){setFlashMessage({text:'Your previous payment still needs verification. Do not pay again; refresh the page and sign in to verify.',type:'warning'});return}
+    setRecentlyAddedProduct(null)
     if (!canCheckout) {
       setFlashMessage({text:'Online payments are not available at the moment. Contact the store for assistance.',type:'warning'})
       return
     }
     if (!user) {
-      setCheckoutIntent(true)
+      rememberCheckoutIntent(true)
       setAuthMode('signin')
       setAuthMessage('Sign in or create an account before checkout. Your cart is saved and waiting for you.')
       setAuthMessageTone('warning')
       setAuthPreviewUrl('')
-      setTab('account')
+      setSearchParams({tab:'account',mode:'signin'})
+      setActiveTab('account')
+      window.scrollTo({top:0,behavior:'instant'})
       setFlashMessage({
         text: 'Please sign in or create an account before checkout.',
         type: 'warning',
@@ -1856,6 +1870,7 @@ export function MarketplacePage() {
       return
     }
 
+    setTab('cart')
     resetCheckoutState()
     if (!paymentConfig?.paystack?.enabled && !paymentConfig?.bankTransfer?.enabled) {
       setCheckoutError(
@@ -1872,6 +1887,7 @@ export function MarketplacePage() {
 
   const handleCheckoutSubmit = async (event) => {
     event.preventDefault()
+    if(!canCheckout||getSessionValue(PAYMENT_RETURN_KEY)){setCheckoutError('Payment is unavailable or the previous payment still needs verification. Please do not pay again.');return}
     setCheckoutSubmitting(true)
     setCheckoutError('')
 
@@ -1918,7 +1934,7 @@ export function MarketplacePage() {
 
       if (/authentication required|sign in|sign up/i.test(message)) {
         setCheckoutOpen(false)
-        setCheckoutIntent(true)
+        rememberCheckoutIntent(true)
         setAuthMode('signin')
         setAuthMessage('Sign in or create an account before checkout. Your cart is still available.')
         setAuthMessageTone('warning')
@@ -1941,7 +1957,6 @@ export function MarketplacePage() {
   const oldHeadlines = ['What would you love to collect today?', 'Discover signature watches, rings, and rare jewelry.', 'Curated luxury pieces, delivered with a smoother experience.', 'Objects of distinction.']
   const configuredHeadline = publicSettings.heroHeadlines?.[0]
   const headline = configuredHeadline && !oldHeadlines.includes(configuredHeadline) ? configuredHeadline : 'Make it yours.'
-  const canCheckout = Boolean(paymentConfig?.paystack?.enabled || paymentConfig?.bankTransfer?.enabled)
   const browseCategory = (category='All') => {
     handleCategoryChange(category)
     setSearchInput('')
@@ -1953,15 +1968,15 @@ export function MarketplacePage() {
   }
   return (
     <div className="asteria-storefront">
-      <LuxuryHeader storeName={storeName} user={user} activeTab={activeTab} cartCount={cart.summary.itemCount} onTabChange={setTab} onBrowse={browseCategory} onSearch={openSearch}/>
+      <LuxuryHeader settings={publicSettings} storeName={storeName} user={user} activeTab={selectedNavTab} cartCount={cart.summary.itemCount} onTabChange={setTab} onBrowse={browseCategory} onSearch={openSearch}/>
       <main className="go-app-shell">
         <div className={`go-app-inner ${isGuestAuthView?'go-app-inner--auth':''}`}>
           <section className={`go-content-shell ${activeTab==='home'?'lux-home-content':'go-content-shell--compact'}`}>
             {activeTab === 'home' && (
               <>
-                <LuxuryHero headline={headline} onBrowse={browseCategory}/>
-                <LuxuryCollections selectedCategory={selectedCategory} onBrowse={browseCategory} extraCategories={categories}/>
-                <section id="marketplace-picks" className="lux-catalogue retail-catalogue" aria-labelledby="catalogue-title">
+                <LuxuryHero settings={publicSettings} headline={headline} onBrowse={browseCategory}/>
+                <LuxuryCollections settings={publicSettings} selectedCategory={selectedCategory} onBrowse={browseCategory} extraCategories={categories}/>
+                <section id="marketplace-picks" className="lux-catalogue retail-catalogue" data-retail-reveal aria-labelledby="catalogue-title">
                   <div className="retail-section-header"><div><p className="retail-eyebrow">SHOP ASTERIA</p><h2 id="catalogue-title">{selectedCategory==='All'?'All pieces':selectedCategory}</h2></div><span className="retail-result-count" aria-live="polite">{loadingProducts?'Loading…':productError?'Unavailable':`${filteredProducts.length} ${filteredProducts.length===1?'piece':'pieces'}`}</span></div>
                   <div className="retail-catalogue-toolbar">
                     <div className="retail-filter-chips" aria-label="Filter by category">{['All',...Array.from(new Set([...COLLECTIONS.map(x=>x.name),...categories.filter(x=>x!=='All')]))].map(category=><button type="button" key={category} aria-pressed={selectedCategory===category} onClick={()=>handleCategoryChange(category)} className={selectedCategory===category?'active':''}>{category==='All'?'All pieces':category}</button>)}</div>
@@ -1977,7 +1992,7 @@ export function MarketplacePage() {
                   </>}
                 </section>
                 {featuredVideos.length>0&&<FeaturedVideoShowcase activeIndex={featuredVideoIndex} featuredVideos={featuredVideos} onBrowseCollection={handleBrowseCollection} onSelectVideo={setFeaturedVideoIndex} storeName={storeName}/>}
-                <section className="retail-client-strip"><div><p className="retail-eyebrow">ASTERIA CLIENT CARE</p><h2>Questions about a piece?</h2><p>Ask us about the collection or get assistance with an existing order.</p></div><button type="button" className="retail-text-button" onClick={()=>navigate('/contact')}>Contact client care <i className="bi bi-arrow-right" aria-hidden="true"/></button></section>
+                <section className="retail-client-strip" data-retail-reveal><div><p className="retail-eyebrow">ASTERIA CLIENT CARE</p><h2>Questions about a piece?</h2><p>Ask us about the collection or get assistance with an existing order.</p></div><button type="button" className="retail-text-button" onClick={()=>navigate('/contact')}>Contact client care <i className="bi bi-arrow-right" aria-hidden="true"/></button></section>
               </>
             )}
             {activeTab === 'cart' && (
@@ -2015,6 +2030,7 @@ export function MarketplacePage() {
                     </div>
 
                     <div className="go-cart-summary">
+                      {paystackTestMode&&<p className="retail-test-checkout" role="status"><i className="bi bi-shield-check" aria-hidden="true"/> Paystack test checkout — no real charge</p>}
                       <div className="go-cart-note">
                         <strong>Ready to order?</strong>
                         <p>{canCheckout?'Review your pieces and continue to an available payment method.':'Online payments are currently unavailable. No payment will be accepted at this time.'}</p>
@@ -2089,6 +2105,7 @@ export function MarketplacePage() {
                 onForgotPassword={handleForgotPassword}
                 onReferralBlur={handleReferralBlur}
                 onResendVerification={handleResendVerification}
+                onRefreshOrders={()=>token&&refreshProfile(token).then(()=>setFlashMessage({text:'Order status updated.',type:'success'})).catch(()=>setFlashMessage({text:'Unable to refresh order status. Please try again.',type:'warning'}))}
                 onSettingsFieldChange={handleSettingsFieldChange}
                 onSettingsSubmit={handleSettingsSubmit}
                 onSubmit={handleAuthSubmit}
@@ -2110,37 +2127,20 @@ export function MarketplacePage() {
             )}
           </section>
         </div>
-        {activeTab==='home'&&<LuxuryFooter storeName={storeName} supportEmail={publicSettings.supportEmail} supportPhone={publicSettings.supportPhone} onBrowse={browseCategory} onAccount={()=>setTab('account')}/>}
+        {activeTab==='home'&&<LuxuryFooter settings={publicSettings} storeName={storeName} supportEmail={publicSettings.supportEmail} supportPhone={publicSettings.supportPhone} onBrowse={browseCategory} onAccount={()=>setTab('account')} onTracking={()=>setTab('tracking')} onSaved={()=>setTab('saved')} onCart={()=>setTab('cart')}/>}
 
-        {flashMessage && <div className={`go-toast ${flashMessage.type}`}>{flashMessage.text}</div>}
+        <MobileShopNav activeTab={selectedNavTab} cartCount={cart.summary.itemCount} onTabChange={setTab}/>
+        {flashMessage && <div role="status" className={`go-toast ${flashMessage.type}`}>{flashMessage.text}</div>}
 
         {recentlyAddedProduct && (
-          <div className="go-added-sheet">
-            <div className="go-added-sheet__media">
-              <img alt={recentlyAddedProduct.name} src={recentlyAddedProduct.imageUrl} />
-            </div>
-            <div className="go-added-sheet__copy">
-              <p>Added to cart</p>
-              <strong>{recentlyAddedProduct.name}</strong>
-            </div>
+          <div className="go-added-sheet retail-added-panel" aria-label="Shopping bag update">
+            <div className="go-added-sheet__media"><ProductImage product={recentlyAddedProduct}/></div>
+            <div className="go-added-sheet__copy" role="status"><p><i className="bi bi-check-circle" aria-hidden="true"/> Added to your bag</p><strong>{recentlyAddedProduct.name}</strong></div>
+            <button className="retail-added-close" aria-label="Dismiss bag update" type="button" onClick={()=>setRecentlyAddedProduct(null)}><i className="bi bi-x-lg" aria-hidden="true"/></button>
             <div className="go-added-sheet__actions">
-              <button
-                className="go-secondary-btn"
-                onClick={() => setRecentlyAddedProduct(null)}
-                type="button"
-              >
-                Keep shopping
-              </button>
-              <button
-                className="go-primary-btn"
-                onClick={() => {
-                  setRecentlyAddedProduct(null)
-                  setTab('cart')
-                }}
-                type="button"
-              >
-                View cart
-              </button>
+              <button className="go-secondary-btn" onClick={()=>setTab('cart')} type="button">View bag</button>
+              {canCheckout&&<button className="go-primary-btn" onClick={handleRequestCheckout} type="button">Checkout <i className="bi bi-arrow-right" aria-hidden="true"/></button>}
+              <button className="retail-added-secondary" onClick={()=>setRecentlyAddedProduct(null)} type="button">Keep shopping</button>
             </div>
           </div>
         )}
@@ -2159,6 +2159,7 @@ export function MarketplacePage() {
           resetCheckoutState()
         }}
         onPaymentMethodChange={handlePaymentMethodChange}
+        onTrackOrder={()=>{setCheckoutOpen(false);resetCheckoutState();setTab('tracking');if(token)refreshProfile(token).catch(()=>{})}}
         onProofChange={handleProofChange}
         onSubmit={handleCheckoutSubmit}
         order={confirmedOrder}
