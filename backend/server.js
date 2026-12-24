@@ -39,11 +39,15 @@ const {
   buildPaymentConfig,
   getPublicSiteSettings,
   getRuntimeSettings,
+  getAdminRuntimeSettings,
+  sanitizeAdminSettings,
   isBankTransferEnabled,
   isPaystackEnabled,
   MAX_FEATURED_VIDEO_COUNT,
   MIN_FEATURED_VIDEO_COUNT,
   normalizeFeaturedVideos,
+  isSafePublicImageUrl,
+  validateSiteContentPatch,
   saveRuntimeSettings,
 } = require('./runtime-settings');
 const {
@@ -216,6 +220,8 @@ const parseOptionalDate = (value) => {
 };
 
 const validateRuntimeSettingsPayload = (payload = {}) => {
+  const contentError = validateSiteContentPatch(payload);
+  if (contentError) return contentError;
   if (!payload || typeof payload !== 'object' || !payload.storefront || typeof payload.storefront !== 'object') {
     return null;
   }
@@ -1526,7 +1532,7 @@ const buildAdminBootstrap = async (req, admin, client = db) => {
         : Promise.resolve([]),
       hasAdminCapability(admin, 'orders') ? getAdminOrders(req, client) : Promise.resolve([]),
       hasAdminCapability(admin, 'products') ? getAdminProducts(client) : Promise.resolve([]),
-      hasAdminCapability(admin, 'settings') ? getRuntimeSettings(client) : Promise.resolve(null),
+      hasAdminCapability(admin, 'settings') ? getAdminRuntimeSettings(client) : Promise.resolve(null),
       hasAdminCapability(admin, 'users') ? getAdminUsers(client) : Promise.resolve([]),
     ]);
 
@@ -2819,7 +2825,7 @@ api.get(
   requireAdminCapability('settings'),
   handleAsync(async (_req, res) => {
     res.status(200).json({
-      settings: await getRuntimeSettings(),
+      settings: await getAdminRuntimeSettings(),
       success: true,
     });
   }),
@@ -2841,7 +2847,7 @@ api.put(
 
     res.status(200).json({
       message: 'Admin settings updated successfully.',
-      settings,
+      settings: sanitizeAdminSettings(settings),
       success: true,
     });
   }),
@@ -2886,6 +2892,25 @@ api.post(
   }),
 );
 
+const parseProductAmount = (value) =>
+  (typeof value === 'number' || (typeof value === 'string' && value.trim())) ? Number(value) : Number.NaN;
+
+const validateProductFields = ({ name, description, category, imageUrl, price, stockQuantity, badge }) => {
+  if (!name || !description || !category || !imageUrl || name.length > 255 || category.length > 100 || !isSafePublicImageUrl(imageUrl)) {
+    return 'Name, description, category and a valid HTTPS image URL or uploaded image path are required.';
+  }
+  if (!Number.isFinite(price) || price < 0 || price > 99999999.99 || Math.abs(price * 100 - Math.round(price * 100)) > 0.00001) {
+    return 'Enter a valid price from 0 to 99,999,999.99, with at most two decimal places.';
+  }
+  if (!Number.isInteger(stockQuantity) || stockQuantity < 0 || stockQuantity > 2147483647) {
+    return 'A valid whole-number stock quantity is required.';
+  }
+  if ((/sample|preview/i.test(badge) || description.includes('Sample concept featuring') || description.includes('Illustrative price; not available for purchase')) && stockQuantity !== 0) {
+    return 'Sample or preview products must stay at zero stock. Replace the sample details and badge with verified merchandise before making a product available.';
+  }
+  return null;
+};
+
 api.post(
   '/admin/products',
   authLimiter,
@@ -2897,21 +2922,12 @@ api.post(
     const category = String(req.body.category || '').trim();
     const imageUrl = String(req.body.imageUrl || '').trim();
     const badge = normalizeOptionalText(req.body.badge, 80);
-    const featured = Boolean(req.body.featured);
-    const price = Number(req.body.price);
-    const stockQuantity = Number.parseInt(req.body.stockQuantity, 10);
+    const featured = req.body.featured === true;
+    const price = parseProductAmount(req.body.price);
+    const stockQuantity = parseProductAmount(req.body.stockQuantity);
 
-    if (!name || !description || !category || !imageUrl || !Number.isFinite(price) || price < 0) {
-      return sendApiError(
-        res,
-        400,
-        'Name, description, category, image URL, and a valid price are required.',
-      );
-    }
-
-    if (!Number.isInteger(stockQuantity) || stockQuantity < 0) {
-      return sendApiError(res, 400, 'A valid stock quantity is required.');
-    }
+    const validationError = validateProductFields({ name, description, category, imageUrl, price, stockQuantity, badge });
+    if (validationError) return sendApiError(res, 400, validationError);
 
     const result = await db.query(
       `
@@ -2966,24 +2982,15 @@ api.patch(
       req.body.badge ?? current.badge,
       80,
     );
-    const featured = req.body.featured === undefined ? current.featured : Boolean(req.body.featured);
-    const price = req.body.price === undefined ? Number(current.price) : Number(req.body.price);
+    const featured = req.body.featured === undefined ? current.featured : req.body.featured === true;
+    const price = req.body.price === undefined ? Number(current.price) : parseProductAmount(req.body.price);
     const stockQuantity =
       req.body.stockQuantity === undefined
         ? Number(current.stock_quantity)
-        : Number.parseInt(req.body.stockQuantity, 10);
+        : parseProductAmount(req.body.stockQuantity);
 
-    if (!name || !description || !category || !imageUrl || !Number.isFinite(price) || price < 0) {
-      return sendApiError(
-        res,
-        400,
-        'Name, description, category, image URL, and a valid price are required.',
-      );
-    }
-
-    if (!Number.isInteger(stockQuantity) || stockQuantity < 0) {
-      return sendApiError(res, 400, 'A valid stock quantity is required.');
-    }
+    const validationError = validateProductFields({ name, description, category, imageUrl, price, stockQuantity, badge });
+    if (validationError) return sendApiError(res, 400, validationError);
 
     const result = await db.query(
       `
@@ -3002,6 +3009,10 @@ api.patch(
       `,
       [name, description, price, category, imageUrl, stockQuantity, badge, featured, productId],
     );
+
+    if (result.rowCount === 0) {
+      return sendApiError(res, 404, 'Product not found.');
+    }
 
     res.status(200).json({
       message: 'Product updated successfully.',
