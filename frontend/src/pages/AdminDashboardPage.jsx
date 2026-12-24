@@ -168,9 +168,48 @@ const createAdminDraft = (admin) => ({
   role: admin.role || 'support',
 })
 
+const CMS_CONTENT_DEFAULTS = {
+  heroEyebrow: "THE ASTERIA COLLECTION",
+  heroSubtitle: "Watches, jewelry and accessories that complement the way you dress, every day.",
+  heroCtaText: "Explore collections",
+  collectionsHeading: "Find your next piece.",
+  serviceBarText: "Watches, jewelry & accessories",
+  aboutEyebrow: "THE HOUSE OF ASTERIA",
+  aboutHeading: "The house of Asteria.",
+  aboutBody: "Asteria brings watches, jewelry, rings, bangles and eyewear together in one online collection. Discover pieces by category and keep your favourites in your personal account.",
+  aboutSectionHeading: "Explore Asteria",
+  aboutSectionBody: "Explore each collection and view product details. Published items show current pricing and availability. Illustrative preview items are identified separately.",
+  contactHeading: "Contact client care.",
+  contactBody: "Ask about a piece, get help with an order, or contact the store with a question.",
+  footerDescription: "An online destination for watches, jewelry and accessories.",
+}
+const CMS_CONTENT_LIMITS = {
+  heroEyebrow: 60,
+  heroSubtitle: 260,
+  heroCtaText: 50,
+  collectionsHeading: 100,
+  serviceBarText: 120,
+  aboutEyebrow: 60,
+  aboutHeading: 100,
+  aboutBody: 1600,
+  aboutSectionHeading: 100,
+  aboutSectionBody: 1600,
+  contactHeading: 100,
+  contactBody: 1000,
+  footerDescription: 500,
+}
+const LEGACY_HEADLINES = ['What would you love to collect today?', 'Discover signature watches, rings, and rare jewelry.', 'Curated luxury pieces, delivered with a smoother experience.', 'Objects of distinction.']
+const editableHeadlines = (headlines) => {
+  const values = Array.isArray(headlines) ? [...headlines] : []
+  if (!values.length) return ['Make it yours.']
+  if (LEGACY_HEADLINES.includes(values[0])) values[0] = 'Make it yours.'
+  return values
+}
+
 const createSettingsForm = (settings) => ({
   brand: {
     storeName: settings?.brand?.storeName || 'Asteria Luxury House',
+    brandLogoUrl: settings?.brand?.brandLogoUrl || '',
     supportEmail: settings?.brand?.supportEmail || '',
     supportPhone: settings?.brand?.supportPhone || '',
     whatsappNumber: settings?.brand?.whatsappNumber || '',
@@ -198,18 +237,17 @@ const createSettingsForm = (settings) => ({
     currency: settings?.payments?.currency || 'NGN',
     locale: settings?.payments?.locale || 'en-NG',
     paystackPublicKey: settings?.payments?.paystackPublicKey || '',
-    paystackSecretKey: settings?.payments?.paystackSecretKey || '',
+    paystackSecretKey: '',
+    paystackSecretKeyConfigured: Boolean(settings?.payments?.paystackSecretKeyConfigured),
+    paystackMode: settings?.payments?.paystackMode || 'disabled',
+    clearPaystackKeys: false,
   },
   storefront: {
     featuredVideos: normalizeFeaturedVideos(settings?.storefront?.featuredVideos || []),
-    heroHeadlines:
-      settings?.storefront?.heroHeadlines?.length > 0
-        ? [...settings.storefront.heroHeadlines]
-        : [
-            'What would you love to collect today?',
-            'Discover signature watches, rings, and rare jewelry.',
-            'Curated luxury pieces, delivered with a smoother experience.',
-          ],
+    heroHeadlines: editableHeadlines(settings?.storefront?.heroHeadlines),
+    ...Object.fromEntries(Object.entries(CMS_CONTENT_DEFAULTS).map(([key, fallback]) => [key, settings?.storefront?.[key] || fallback])),
+    heroImageUrl: settings?.storefront?.heroImageUrl || '',
+    aboutImageUrl: settings?.storefront?.aboutImageUrl || '',
   },
 })
 
@@ -400,6 +438,7 @@ export function AdminDashboardPage() {
   const [submitting, setSubmitting] = useState(false)
   const [uploadingImage, setUploadingImage] = useState(false)
   const [uploadingFeaturedVideoIndex, setUploadingFeaturedVideoIndex] = useState(null)
+  const [uploadingSiteImage, setUploadingSiteImage] = useState(null)
   const [menuOpen, setMenuOpen] = useState(false)
   const adminMenuTrigger = useRef(null)
   const adminMenuClose = useRef(null)
@@ -637,7 +676,7 @@ export function AdminDashboardPage() {
   }
 
   const updateSettingsField = (group, key, value) => {
-    setSettingsForm((current) => ({ ...current, [group]: { ...current[group], [key]: value } }))
+    setSettingsForm((current) => ({ ...current, [group]: { ...current[group], [key]: value, ...(group === 'payments' && ['paystackPublicKey', 'paystackSecretKey'].includes(key) ? { clearPaystackKeys: false } : {}) } }))
   }
 
   const updateFeaturedVideoDraft = (index, key, value) => {
@@ -701,8 +740,20 @@ export function AdminDashboardPage() {
       )
     }
 
+    const payments = { ...settingsForm.payments }
+    const clearPaystackKeys = payments.clearPaystackKeys
+    delete payments.paystackSecretKeyConfigured
+    delete payments.paystackMode
+    delete payments.clearPaystackKeys
+    if (clearPaystackKeys) {
+      payments.paystackPublicKey = ''
+      payments.paystackSecretKey = ''
+    } else if (!payments.paystackSecretKey.trim()) {
+      delete payments.paystackSecretKey
+    }
     return {
       ...settingsForm,
+      payments,
       storefront: {
         ...settingsForm.storefront,
         featuredVideos,
@@ -821,6 +872,28 @@ export function AdminDashboardPage() {
     } finally {
       setUploadingImage(false)
       event.target.value = ''
+    }
+  }
+
+  const uploadSiteImage = async (group, key, event) => {
+    const input = event.currentTarget
+    const file = input.files?.[0]
+    if (!file) return
+    setUploadingSiteImage(group + '.' + key)
+    setMessage('')
+    try {
+      const formData = new FormData()
+      formData.set('image', file)
+      const result = await api.uploadAdminProductImage(formData, token)
+      updateSettingsField(group, key, result.imageUrl || result.path || '')
+      setMessage('Site image uploaded. Save settings to publish the new image.')
+      setMessageTone('success')
+    } catch (error) {
+      setMessage(error.message || 'Unable to upload site image.')
+      setMessageTone('warning')
+    } finally {
+      setUploadingSiteImage(null)
+      input.value = ''
     }
   }
 
@@ -1281,7 +1354,7 @@ export function AdminDashboardPage() {
           >
             <form className="grid gap-4 sm:grid-cols-2" onSubmit={saveProduct}>
               <Field className="sm:col-span-2" label="Product name">
-                <input className={INPUT_CLASS} name="name" required type="text" value={productForm.name} onChange={updateProductForm} />
+                <input className={INPUT_CLASS} name="name" required type="text" maxLength="255" value={productForm.name} onChange={updateProductForm} />
               </Field>
 
               <Field label="Category">
@@ -1293,19 +1366,19 @@ export function AdminDashboardPage() {
               </Field>
 
               <Field label="Badge">
-                <input className={INPUT_CLASS} name="badge" type="text" value={productForm.badge} onChange={updateProductForm} />
+                <input className={INPUT_CLASS} name="badge" type="text" maxLength="80" value={productForm.badge} onChange={updateProductForm} />
               </Field>
 
               <Field label="Price">
-                <input className={INPUT_CLASS} name="price" required type="number" value={productForm.price} onChange={updateProductForm} />
+                <input className={INPUT_CLASS} name="price" required type="number" min="0" max="99999999.99" step="0.01" value={productForm.price} onChange={updateProductForm} />
               </Field>
 
               <Field label="Stock quantity">
-                <input className={INPUT_CLASS} name="stockQuantity" required type="number" value={productForm.stockQuantity} onChange={updateProductForm} />
+                <input className={INPUT_CLASS} name="stockQuantity" required type="number" min="0" max="2147483647" step="1" value={productForm.stockQuantity} onChange={updateProductForm} />
               </Field>
 
               <Field className="sm:col-span-2" label="Image URL">
-                <input className={INPUT_CLASS} name="imageUrl" required type="url" value={productForm.imageUrl} onChange={updateProductForm} />
+                <input className={INPUT_CLASS} name="imageUrl" required type="text" placeholder="HTTPS image URL or uploaded image" value={productForm.imageUrl} onChange={updateProductForm} />
               </Field>
 
               <div className="sm:col-span-2 rounded-lg border border-dashed border-[#d9c9b4] bg-[#fcf8f2] p-4">
@@ -1330,15 +1403,15 @@ export function AdminDashboardPage() {
 
               <Field className="sm:col-span-2" label="Description">
                 <div className="space-y-2">
-                  <textarea className={TEXTAREA_CLASS} name="description" required rows="4" value={productForm.description} onChange={updateProductForm} />
+                  <textarea className={TEXTAREA_CLASS} name="description" required rows="4" maxLength="2400" value={productForm.description} onChange={updateProductForm} />
                   <p className="text-xs leading-5 text-slate-500">
-                    This description appears inside the customer product details view, so keep it vivid, clear, and specific.
+                    This description appears inside the product details. Sample / preview products must remain at zero stock until replaced with verified merchandise and the sample badge is removed.
                   </p>
                 </div>
               </Field>
 
               <div className="sm:col-span-2">
-                <ToggleField checked={productForm.featured} copy="Show this item in featured placements" hint="Featured products appear more prominently across the storefront." onChange={updateProductForm} />
+                <ToggleField checked={productForm.featured} copy="Show this item in featured placements" hint="Featured products appear more prominently across the storefront." onChange={(event) => setProductForm(current => ({ ...current, featured: event.target.checked }))} />
               </div>
 
               <div className="flex flex-wrap gap-3 sm:col-span-2">
@@ -1952,18 +2025,52 @@ export function AdminDashboardPage() {
     </Panel>
   )
 
+  const renderContentField = (key, label, multiline = false) => (
+    <Field key={key} label={label} className={multiline ? 'lg:col-span-2' : ''}>
+      {multiline ? (
+        <textarea className={TEXTAREA_CLASS} rows="4" required maxLength={CMS_CONTENT_LIMITS[key]} value={settingsForm.storefront[key]} onChange={(event) => updateSettingsField('storefront', key, event.target.value)} />
+      ) : (
+        <input className={INPUT_CLASS} required maxLength={CMS_CONTENT_LIMITS[key]} value={settingsForm.storefront[key]} onChange={(event) => updateSettingsField('storefront', key, event.target.value)} />
+      )}
+    </Field>
+  )
+
+  const renderSiteImageEditor = (group, key, label, hint) => {
+    const value = settingsForm[group][key]
+    const preview = /^https:\/\//i.test(value) || /^\/images\//.test(value)
+    return (
+      <div className="lg:col-span-2 rounded-xl border border-[#e4dace] bg-[#fcf8f2] p-4 space-y-3">
+        <Field label={label}>
+          <input className={INPUT_CLASS} type="text" maxLength="1000" placeholder="Leave blank to use the default image" value={value} onChange={(event) => updateSettingsField(group, key, event.target.value)} />
+        </Field>
+        <p className="text-xs leading-5 text-slate-500">{hint} Use a secure HTTPS image URL, a bundled image path, or upload JPG, PNG or WebP (up to 4MB).</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className={SECONDARY_BUTTON_CLASS}>
+            <input type="file" accept="image/jpeg,image/png,image/webp" hidden disabled={Boolean(uploadingSiteImage) || submitting} onChange={(event) => uploadSiteImage(group, key, event)} />
+            <i aria-hidden="true" className={`bi ${uploadingSiteImage === group + '.' + key ? 'bi-arrow-repeat animate-spin' : 'bi-cloud-arrow-up'}`} />
+            <span>{uploadingSiteImage === group + '.' + key ? 'Uploading…' : 'Upload image'}</span>
+          </label>
+          {value && <button type="button" className={SECONDARY_BUTTON_CLASS} disabled={Boolean(uploadingSiteImage) || submitting} onClick={() => updateSettingsField(group, key, '')}>Use default image</button>}
+        </div>
+        {preview && <img src={value} alt={label + ' preview'} className="block max-h-44 w-full rounded-md border border-[#e4dace] bg-white object-contain" />}
+      </div>
+    )
+  }
+
   const renderSettings = () => (
+    <div className="space-y-6">
     <form className="space-y-6" onSubmit={saveSettings}>
       <Panel
         description="Store identity that feeds the public storefront and support channels."
         icon="bi-buildings"
         title="Brand and contact"
+        actions={<button className={PRIMARY_BUTTON_CLASS} disabled={submitting || Boolean(uploadingSiteImage)} type="submit"><i className="bi bi-check2-circle" aria-hidden="true"/>Save settings</button>}
       >
         <div className="grid gap-4 lg:grid-cols-2">
           <Field label="Store name">
             <input
               className={INPUT_CLASS}
-              value={settingsForm.brand.storeName}
+              required maxLength="120" value={settingsForm.brand.storeName}
               onChange={(event) => updateSettingsField('brand', 'storeName', event.target.value)}
             />
           </Field>
@@ -1971,7 +2078,7 @@ export function AdminDashboardPage() {
           <Field label="Support email">
             <input
               className={INPUT_CLASS}
-              value={settingsForm.brand.supportEmail}
+              type="email" maxLength="255" value={settingsForm.brand.supportEmail}
               onChange={(event) => updateSettingsField('brand', 'supportEmail', event.target.value)}
             />
           </Field>
@@ -1991,33 +2098,45 @@ export function AdminDashboardPage() {
               onChange={(event) => updateSettingsField('brand', 'whatsappNumber', event.target.value)}
             />
           </Field>
+          {renderSiteImageEditor('brand', 'brandLogoUrl', 'Website logo image', 'Optional. Use your official logo artwork; the text wordmark is shown by default.')}
+        </div>
+      </Panel>
+
+      <Panel description="Edit the homepage campaign, collection heading and navigation service message. Save to update the public website." icon="bi-stars" title="Homepage content">
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Field className="lg:col-span-2" label="Homepage heading">
+            <input required maxLength="140" className={INPUT_CLASS} value={settingsForm.storefront.heroHeadlines[0]} onChange={(event) => updateSettingsField('storefront', 'heroHeadlines', [event.target.value, ...settingsForm.storefront.heroHeadlines.slice(1)])}/>
+          </Field>
+          {renderContentField('heroEyebrow', 'Homepage eyebrow')}
+          {renderContentField('heroCtaText', 'Homepage button label')}
+          {renderContentField('heroSubtitle', 'Homepage introduction', true)}
+          {renderContentField('collectionsHeading', 'Collection section heading')}
+          {renderContentField('serviceBarText', 'Top service bar')}
+          {renderSiteImageEditor('storefront', 'heroImageUrl', 'Homepage campaign image', 'Optional. A landscape photograph with room for the heading is recommended.')}
+        </div>
+      </Panel>
+
+      <Panel description="Manage the public About page without editing source code." icon="bi-journal-text" title="About the house">
+        <div className="grid gap-4 lg:grid-cols-2">
+          {renderContentField('aboutEyebrow', 'About page eyebrow')}
+          {renderContentField('aboutHeading', 'About page heading')}
+          {renderContentField('aboutBody', 'About page introduction', true)}
+          {renderContentField('aboutSectionHeading', 'Approach section heading')}
+          {renderContentField('aboutSectionBody', 'Approach section copy', true)}
+          {renderSiteImageEditor('storefront', 'aboutImageUrl', 'About page image', 'Optional. Use an approved company or collection visual.')}
+        </div>
+      </Panel>
+
+      <Panel description="Control public contact messaging and the footer description. The support email and phone above are used on the site." icon="bi-chat-dots" title="Contact and footer content">
+        <div className="grid gap-4 lg:grid-cols-2">
+          {renderContentField('contactHeading', 'Contact page heading')}
+          {renderContentField('contactBody', 'Contact page introduction', true)}
+          {renderContentField('footerDescription', 'Footer description', true)}
         </div>
       </Panel>
 
       <Panel
-        description="Homepage text rotation controlled from the admin side."
-        icon="bi-stars"
-        title="Storefront headlines"
-      >
-        <div className="grid gap-4">
-          {settingsForm.storefront.heroHeadlines.map((headline, index) => (
-            <Field key={index} label={`Headline ${index + 1}`}>
-              <input
-                className={INPUT_CLASS}
-                value={headline}
-                onChange={(event) => {
-                  const next = [...settingsForm.storefront.heroHeadlines]
-                  next[index] = event.target.value
-                  updateSettingsField('storefront', 'heroHeadlines', next)
-                }}
-              />
-            </Field>
-          ))}
-        </div>
-      </Panel>
-
-      <Panel
-        description="Upload 3 to 5 videos for the homepage showcase. The storefront rotates one active clip every 5 seconds."
+        description="Store approved featured videos for the homepage showcase. Add between two and five clips, or leave the list empty."
         icon="bi-camera-reels"
         title="Featured video showcase"
       >
@@ -2156,7 +2275,7 @@ export function AdminDashboardPage() {
       </Panel>
 
       <Panel
-        description="Live checkout configuration and bank transfer details."
+        description="Paystack is configured for test mode only. Test checkout cannot create a real card charge. Bank transfer remains a separate payment setting."
         icon="bi-credit-card-2-front"
         title="Payments"
       >
@@ -2177,21 +2296,30 @@ export function AdminDashboardPage() {
             />
           </Field>
 
-          <Field label="Paystack public key">
-            <input
-              className={INPUT_CLASS}
-              value={settingsForm.payments.paystackPublicKey}
-              onChange={(event) => updateSettingsField('payments', 'paystackPublicKey', event.target.value)}
-            />
+          <div className="lg:col-span-2 rounded-xl border border-[#e4dace] bg-[#fcf8f2] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="font-semibold text-[#34252d]">Paystack status</p>
+                <p className="mt-1 text-sm text-slate-600">
+                  {settingsForm.payments.clearPaystackKeys ? 'Paystack will be disabled when settings are saved.' : settingsForm.payments.paystackMode === 'test' ? 'Test mode active. No real charge.' : settingsForm.payments.paystackMode === 'live' ? 'Existing live mode detected. Do not perform a test payment with live keys.' : 'Disabled. Add matching test keys to enable test checkout.'}
+                </p>
+              </div>
+              <StatusPill tone={settingsForm.payments.paystackMode === 'test' ? 'success' : 'warning'}>{settingsForm.payments.clearPaystackKeys ? 'Disable on save' : settingsForm.payments.paystackMode}</StatusPill>
+            </div>
+            <p className="mt-3 text-xs leading-5 text-slate-500">Only use pk_test_ and sk_test_ credentials from your own Paystack dashboard. Enter keys here privately, not in messages. A configured secret key is never returned to this form.</p>
+          </div>
+
+          <Field label="Paystack test public key">
+            <input className={INPUT_CLASS} maxLength="255" autoComplete="off" spellCheck={false} placeholder="pk_test_…" value={settingsForm.payments.paystackPublicKey} onChange={(event) => updateSettingsField('payments', 'paystackPublicKey', event.target.value)}/>
           </Field>
 
-          <Field label="Paystack secret key">
-            <input
-              className={INPUT_CLASS}
-              value={settingsForm.payments.paystackSecretKey}
-              onChange={(event) => updateSettingsField('payments', 'paystackSecretKey', event.target.value)}
-            />
+          <Field label="Paystack test secret key (write-only)">
+            <input className={INPUT_CLASS} type="password" maxLength="255" autoComplete="new-password" spellCheck={false} placeholder={settingsForm.payments.paystackSecretKeyConfigured ? 'Stored securely; leave blank to keep it' : 'sk_test_…'} value={settingsForm.payments.paystackSecretKey} onChange={(event) => updateSettingsField('payments', 'paystackSecretKey', event.target.value)}/>
           </Field>
+          <div className="lg:col-span-2 flex flex-wrap items-center gap-3">
+            <button type="button" className={SECONDARY_BUTTON_CLASS} disabled={submitting} onClick={() => setSettingsForm(current => ({ ...current, payments: { ...current.payments, paystackPublicKey: '', paystackSecretKey: '', clearPaystackKeys: true } }))}>Disable Paystack on save</button>
+            <p className="text-xs text-slate-500">Both stored keys will be cleared only when Save settings is pressed.</p>
+          </div>
 
           <Field label="Bank name">
             <input
@@ -2336,11 +2464,6 @@ export function AdminDashboardPage() {
         </div>
       </Panel>
 
-      {renderAdminPasswordPanel({
-        description:
-          'Security controls for your current admin session. Change your password here after first login or any time you need to rotate it.',
-      })}
-
       <div className="rounded-xl border border-white/70 bg-white/92 p-5 shadow-sm backdrop-blur">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
@@ -2351,13 +2474,19 @@ export function AdminDashboardPage() {
               Save your edits to sync the storefront, payment config, and mail settings.
             </p>
           </div>
-          <button className={PRIMARY_BUTTON_CLASS} disabled={submitting} type="submit">
+          <button className={PRIMARY_BUTTON_CLASS} disabled={submitting || Boolean(uploadingSiteImage)} type="submit">
             <i aria-hidden="true" className="bi bi-check2-circle" />
             <span>Save settings</span>
           </button>
         </div>
       </div>
     </form>
+      {renderAdminPasswordPanel({
+        description:
+          'Security controls for your current admin session. Change your password here after first login or any time you need to rotate it.',
+      })}
+
+    </div>
   )
 
   if (loading) {

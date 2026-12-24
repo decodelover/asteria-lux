@@ -5,6 +5,58 @@ const db = require('./db');
 const DEFAULT_PORT = Number(process.env.PORT || 5000);
 const MIN_FEATURED_VIDEO_COUNT = 2;
 const MAX_FEATURED_VIDEO_COUNT = 5;
+const STOREFRONT_CONTENT_DEFAULTS = {
+  heroEyebrow: "THE ASTERIA COLLECTION",
+  heroSubtitle: "Watches, jewelry and accessories that complement the way you dress, every day.",
+  heroCtaText: "Explore collections",
+  collectionsHeading: "Find your next piece.",
+  serviceBarText: "Watches, jewelry & accessories",
+  aboutEyebrow: "THE HOUSE OF ASTERIA",
+  aboutHeading: "The house of Asteria.",
+  aboutBody: "Asteria brings watches, jewelry, rings, bangles and eyewear together in one online collection. Discover pieces by category and keep your favourites in your personal account.",
+  aboutSectionHeading: "Explore Asteria",
+  aboutSectionBody: "Explore each collection and view product details. Published items show current pricing and availability. Illustrative preview items are identified separately.",
+  contactHeading: "Contact client care.",
+  contactBody: "Ask about a piece, get help with an order, or contact the store with a question.",
+  footerDescription: "An online destination for watches, jewelry and accessories.",
+};
+const STOREFRONT_CONTENT_LIMITS = {
+  heroEyebrow: 60,
+  heroSubtitle: 260,
+  heroCtaText: 50,
+  collectionsHeading: 100,
+  serviceBarText: 120,
+  aboutEyebrow: 60,
+  aboutHeading: 100,
+  aboutBody: 1600,
+  aboutSectionHeading: 100,
+  aboutSectionBody: 1600,
+  contactHeading: 100,
+  contactBody: 1000,
+  footerDescription: 500,
+};
+const PUBLIC_IMAGE_FIELDS = {
+  brand: ['brandLogoUrl'],
+  storefront: ['heroImageUrl', 'aboutImageUrl'],
+};
+
+// Website media may be an existing bundled image or a secure public image URL.
+// Never accept active schemes, protocol-relative paths or credentials in URLs.
+const isSafePublicImageUrl = (value) => {
+  if (typeof value !== 'string' || value.length > 1000 || /[\x00-\x1F\x7F\\]/.test(value)) return false;
+  const imageUrl = value.trim();
+  if (!imageUrl) return true;
+  if (/^\/(?:images|uploads\/product-images)\/[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(imageUrl)) {
+    return !imageUrl.split('/').some(segment => segment === '..' || segment === '.');
+  }
+  try {
+    const url = new URL(imageUrl);
+    return url.protocol === 'https:' && Boolean(url.hostname) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+};
+
 
 const parseBoolean = (value, fallback = false) => {
   if (typeof value === 'boolean') {
@@ -41,6 +93,46 @@ const pickOptionalText = (input, key, maxLength, fallback = '') =>
 
 const pickText = (input, key, maxLength, fallback = '') =>
   hasOwn(input, key) ? normalizeText(input[key], maxLength, fallback) : fallback;
+
+const pickPublicImage = (input, key, fallback = '') => {
+  if (!hasOwn(input, key)) return fallback;
+  return isSafePublicImageUrl(input[key]) ? input[key].trim() : fallback;
+};
+
+const validateSiteContentPatch = (payload = {}) => {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return 'Settings must be an object.';
+  for (const [group, keys] of Object.entries(PUBLIC_IMAGE_FIELDS)) {
+    if (!hasOwn(payload, group)) continue;
+    const patch = payload[group];
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return 'Settings groups must be objects.';
+    for (const key of keys) {
+      if (hasOwn(patch, key) && !isSafePublicImageUrl(patch[key])) {
+        return 'Image URLs must be secure HTTPS links or valid bundled/uploaded image paths (or blank for the default image).';
+      }
+    }
+  }
+  const storefront = payload.storefront;
+  if (storefront && typeof storefront === 'object') {
+    for (const [key, maxLength] of Object.entries(STOREFRONT_CONTENT_LIMITS)) {
+      if (!hasOwn(storefront, key)) continue;
+      const value = storefront[key];
+      if (typeof value !== 'string' || !value.trim() || value.trim().length > maxLength) {
+        return key + ' must contain 1 to ' + maxLength + ' characters.';
+      }
+    }
+    if (hasOwn(storefront, 'heroHeadlines') &&
+        (!Array.isArray(storefront.heroHeadlines) || !storefront.heroHeadlines.length ||
+         storefront.heroHeadlines.length > 4 ||
+         storefront.heroHeadlines.some(value => typeof value !== 'string' || !value.trim() || value.trim().length > 140))) {
+      return 'Enter a homepage heading of 1 to 140 characters.';
+    }
+  }
+  if (payload.brand && hasOwn(payload.brand, 'storeName') &&
+      (typeof payload.brand.storeName !== 'string' || !payload.brand.storeName.trim() || payload.brand.storeName.trim().length > 120)) {
+    return 'Enter a store name of 1 to 120 characters.';
+  }
+  return null;
+};
 
 const pickPort = (input, key, fallback = 587) =>
   hasOwn(input, key) ? normalizePort(input[key], fallback) : fallback;
@@ -117,9 +209,13 @@ const createDefaultSettings = () => ({
       255,
     ),
     supportPhone: normalizeOptionalText(process.env.STORE_SUPPORT_PHONE, 40),
+    brandLogoUrl: '',
     whatsappNumber: normalizeOptionalText(process.env.WHATSAPP_NUMBER, 32),
   },
   storefront: {
+    ...STOREFRONT_CONTENT_DEFAULTS,
+    heroImageUrl: '',
+    aboutImageUrl: '',
     featuredVideos: [],
     heroHeadlines: [
       'What would you love to collect today?',
@@ -171,12 +267,16 @@ const normalizeGroup = (key, input = {}, defaults = createDefaultSettings()[key]
     case 'brand':
       return {
         storeName: pickText(input, 'storeName', 120, defaults.storeName),
+        brandLogoUrl: pickPublicImage(input, 'brandLogoUrl', defaults.brandLogoUrl),
         supportEmail: pickOptionalText(input, 'supportEmail', 255, defaults.supportEmail),
         supportPhone: pickOptionalText(input, 'supportPhone', 40, defaults.supportPhone),
         whatsappNumber: pickOptionalText(input, 'whatsappNumber', 32, defaults.whatsappNumber),
       };
     case 'storefront':
       return {
+        ...Object.fromEntries(Object.entries(STOREFRONT_CONTENT_LIMITS).map(([field, maxLength]) => [field, pickText(input, field, maxLength, defaults[field]) || STOREFRONT_CONTENT_DEFAULTS[field]])),
+        heroImageUrl: pickPublicImage(input, 'heroImageUrl', defaults.heroImageUrl),
+        aboutImageUrl: pickPublicImage(input, 'aboutImageUrl', defaults.aboutImageUrl),
         featuredVideos: normalizeFeaturedVideos(input.featuredVideos, defaults.featuredVideos),
         heroHeadlines: normalizeHeadlines(input.heroHeadlines, defaults.heroHeadlines),
       };
@@ -239,18 +339,55 @@ const getRuntimeSettings = async (client = db) => {
   return settings;
 };
 
+const getPaystackMode = (settings) => {
+  const publicKey = settings?.payments?.paystackPublicKey || '';
+  const secretKey = settings?.payments?.paystackSecretKey || '';
+  if (/^pk_test_[A-Za-z0-9]+$/.test(publicKey) && /^sk_test_[A-Za-z0-9]+$/.test(secretKey)) return 'test';
+  if (/^pk_live_[A-Za-z0-9]+$/.test(publicKey) && /^sk_live_[A-Za-z0-9]+$/.test(secretKey)) return 'live';
+  return 'disabled';
+};
+
+const sanitizeAdminSettings = (settings) => ({
+  ...settings,
+  payments: {
+    ...settings.payments,
+    paystackSecretKey: '',
+    paystackSecretKeyConfigured: Boolean(settings.payments.paystackSecretKey),
+    paystackMode: getPaystackMode(settings),
+  },
+});
+
+const getAdminRuntimeSettings = async (client = db) => sanitizeAdminSettings(await getRuntimeSettings(client));
+
+const validatePaystackTransition = (currentSettings, nextSettings) => {
+  const previous = currentSettings.payments;
+  const next = nextSettings.payments;
+  if (previous.paystackPublicKey === next.paystackPublicKey && previous.paystackSecretKey === next.paystackSecretKey) return null;
+  if (!next.paystackPublicKey && !next.paystackSecretKey) return null;
+  if (getPaystackMode(nextSettings) === 'test') return null;
+  return 'Paystack test mode requires matching pk_test_ and sk_test_ credentials. Live keys are not permitted for this test-only setup. To disable Paystack, clear both keys.';
+};
+
 const saveRuntimeSettings = async (partialSettings = {}, adminId = null, client = db) => {
   const currentSettings = await getRuntimeSettings(client);
   const nextSettings = { ...currentSettings };
   const knownKeys = ['brand', 'storefront', 'payments', 'email'];
 
   for (const key of knownKeys) {
-    if (partialSettings[key] && typeof partialSettings[key] === 'object') {
+    if (partialSettings[key] && typeof partialSettings[key] === 'object' && !Array.isArray(partialSettings[key])) {
       nextSettings[key] = normalizeGroup(key, partialSettings[key], currentSettings[key]);
     }
   }
 
+  const paymentError = validatePaystackTransition(currentSettings, nextSettings);
+  if (paymentError) {
+    const error = new Error(paymentError);
+    error.status = 400;
+    throw error;
+  }
+
   for (const key of knownKeys) {
+    if (!partialSettings[key] || typeof partialSettings[key] !== 'object' || Array.isArray(partialSettings[key])) continue;
     await client.query(
       `
         INSERT INTO site_settings (setting_key, setting_value, updated_by_admin_id, updated_at)
@@ -269,8 +406,7 @@ const saveRuntimeSettings = async (partialSettings = {}, adminId = null, client 
   return nextSettings;
 };
 
-const isPaystackEnabled = (settings) =>
-  Boolean(settings?.payments?.paystackPublicKey && settings?.payments?.paystackSecretKey);
+const isPaystackEnabled = (settings) => getPaystackMode(settings) !== 'disabled';
 
 const isBankTransferEnabled = (settings) =>
   Boolean(
@@ -294,7 +430,8 @@ const buildPaymentConfig = (settings) => ({
   locale: settings.payments.locale,
   paystack: {
     enabled: isPaystackEnabled(settings),
-    publicKey: settings.payments.paystackPublicKey || null,
+    mode: getPaystackMode(settings),
+    publicKey: isPaystackEnabled(settings) ? settings.payments.paystackPublicKey : null,
   },
 });
 
@@ -305,6 +442,10 @@ const getPublicSiteSettings = async (client = db) => {
     emailVerificationEnabled: Boolean(settings.email.requireEmailVerification),
     featuredVideos: settings.storefront.featuredVideos,
     heroHeadlines: settings.storefront.heroHeadlines,
+    ...Object.fromEntries(Object.keys(STOREFRONT_CONTENT_LIMITS).map(field => [field, settings.storefront[field]])),
+    heroImageUrl: settings.storefront.heroImageUrl,
+    aboutImageUrl: settings.storefront.aboutImageUrl,
+    brandLogoUrl: settings.brand.brandLogoUrl,
     storeName: settings.brand.storeName,
     supportEmail: settings.brand.supportEmail || settings.email.supportEmail,
     supportPhone: settings.brand.supportPhone,
@@ -317,11 +458,17 @@ module.exports = {
   createDefaultSettings,
   getPublicSiteSettings,
   getRuntimeSettings,
+  getAdminRuntimeSettings,
+  getPaystackMode,
+  sanitizeAdminSettings,
+  validatePaystackTransition,
   isBankTransferEnabled,
   isPaystackEnabled,
   MAX_FEATURED_VIDEO_COUNT,
   MIN_FEATURED_VIDEO_COUNT,
   normalizeFeaturedVideos,
   normalizeGroup,
+  isSafePublicImageUrl,
+  validateSiteContentPatch,
   saveRuntimeSettings,
 };
