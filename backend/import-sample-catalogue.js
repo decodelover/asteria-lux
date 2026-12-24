@@ -70,8 +70,8 @@ async function importSampleCatalogue(database, records = require('./data/sample-
       }
       const product = await client.query(
         `INSERT INTO public.products(name, description, price, category, image_url, stock_quantity, badge, featured)
-         SELECT $1, $2, $3, $4, $5, $6, $7, $8
-         WHERE NOT EXISTS (SELECT 1 FROM public.products WHERE name = $1 AND category = $4)`,
+         SELECT $1::varchar(255), $2::text, $3::numeric(10,2), $4::varchar(100), $5::text, $6::integer, $7::varchar(80), $8::boolean
+         WHERE NOT EXISTS (SELECT 1 FROM public.products WHERE name = $1::varchar(255) AND category = $4::varchar(100))`,
         [record.name, record.description, record.price, record.category, record.imageUrl, 0, record.badge, record.featured],
       );
       productsInserted += product.rowCount;
