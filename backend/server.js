@@ -2066,7 +2066,9 @@ api.post(
         message: buildMailMessage({
           delivery: verificationMail.delivery,
           fallbackMessage:
-            'Account created. Real inbox delivery is not configured for this environment yet, so use the verification link shown below.',
+            process.env.NODE_ENV === 'production'
+              ? 'Account created, but verification email is temporarily unavailable. Please contact support or try again later.'
+              : 'Account created. Use the local verification preview below.',
           previewMessage:
             'Account created. Open the verification link below because this environment is using local preview email.',
           smtpFailureMessage:
@@ -2075,8 +2077,9 @@ api.post(
         }),
         token,
         user: mapUserRow(user),
-        verificationPreviewUrl:
-          verificationMail.delivery.previewUrl || verificationMail.verificationUrl,
+        verificationPreviewUrl: process.env.NODE_ENV === 'production'
+          ? undefined
+          : verificationMail.delivery.previewUrl || verificationMail.verificationUrl,
       });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -2468,15 +2471,18 @@ api.post(
         message: buildMailMessage({
           delivery: verificationMail.delivery,
           fallbackMessage:
-            'A fresh verification link is ready below because real inbox delivery is not configured for this environment yet.',
+            process.env.NODE_ENV === 'production'
+              ? 'Verification email is temporarily unavailable. Please contact support or try again later.'
+              : 'A fresh local verification preview is ready below.',
           previewMessage:
             'A fresh verification link is ready below because this environment is using local preview email.',
           smtpFailureMessage:
             'A new verification email was prepared, but it could not be delivered right now.',
           successMessage: 'A fresh verification email has been sent.',
         }),
-        verificationPreviewUrl:
-          verificationMail.delivery.previewUrl || verificationMail.verificationUrl,
+        verificationPreviewUrl: process.env.NODE_ENV === 'production'
+          ? undefined
+          : verificationMail.delivery.previewUrl || verificationMail.verificationUrl,
       });
     } catch (error) {
       await client.query('ROLLBACK');
@@ -4228,6 +4234,8 @@ const publicMedia = (kind, directory, extensions) => [
     const filename=req.path.slice(1);
     if(!/^[-a-zA-Z0-9_.]+$/.test(filename)||!extensions.has(path.extname(filename).toLowerCase()))return res.status(404).end();
     res.set('X-Content-Type-Options','nosniff');
+    // These validated media files are intentionally public on the separate storefront origin.
+    res.set('Cross-Origin-Resource-Policy','cross-origin');
     const asset=await readAsset(`/uploads/${kind}/${filename}`);
     if(!asset)return next();
     const total=asset.content.length;
