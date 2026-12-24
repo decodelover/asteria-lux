@@ -1,4 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Poppins:wght@500;600;700&display=swap");
 @import "tailwindcss";
 
 @layer base {
@@ -28,7 +27,7 @@
     min-height: 100vh;
     background: var(--go-bg);
     color: var(--go-text);
-    font-family: "DM Sans", sans-serif;
+    font-family: "Montserrat Variable", sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -102,7 +101,7 @@
 .admin-topbar h1,
 .admin-panel__head h2 {
   margin: 0;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
 }
 
 .admin-login-card p,
@@ -387,7 +386,7 @@
 
 .admin-hero-card h2 {
   margin: 0;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
   font-size: clamp(24px, 3vw, 34px);
   line-height: 1.08;
 }
@@ -777,7 +776,7 @@
   place-items: center;
   background: linear-gradient(135deg, var(--go-purple), #7b0c63);
   color: #ffd65a;
-  font: 700 24px/1 "Poppins", sans-serif;
+  font: 700 24px/1 "Montserrat Variable", sans-serif;
 }
 
 .go-app-loader__panel p {
@@ -840,7 +839,7 @@
 .go-user-copy h1 {
   margin: 2px 0 0;
   font-size: clamp(22px, 4vw, 28px);
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
   font-weight: 600;
   color: var(--go-purple);
   white-space: nowrap;
@@ -898,7 +897,7 @@
   margin: 10px 0 0;
   font-size: clamp(28px, 5vw, 42px);
   line-height: 1.1;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
   font-weight: 700;
 }
 
@@ -1031,7 +1030,7 @@
 .go-section-head h2 {
   margin: 0;
   font-size: clamp(21px, 4vw, 28px);
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
   font-weight: 700;
 }
 
@@ -1119,7 +1118,7 @@
   margin: 0;
   font-size: clamp(26px, 4vw, 40px);
   line-height: 1.02;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
 }
 
 .go-featured-video-overlay p {
@@ -1168,7 +1167,7 @@
   margin: 8px 0;
   font-size: clamp(28px, 5vw, 40px);
   line-height: 1;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
 }
 
 .go-carousel-copy p {
@@ -1244,7 +1243,7 @@
   margin: 0;
   color: var(--go-purple);
   font-size: 22px;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
 }
 
 .go-highlight-copy p {
@@ -1300,7 +1299,7 @@
   margin: 10px 0 8px;
   color: var(--go-purple);
   font-size: 20px;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
   line-height: 1.08;
 }
 
@@ -1797,7 +1796,7 @@
   margin: 0;
   font-size: clamp(28px, 4vw, 40px);
   line-height: 1.04;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
 }
 
 .go-auth-showcase p {
@@ -1889,7 +1888,7 @@
   margin: 0;
   font-size: clamp(28px, 5vw, 40px);
   line-height: 1;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
 }
 
 .go-auth-subtitle {
@@ -2449,7 +2448,7 @@
 .go-panel-head h3 {
   margin: 0;
   font-size: 22px;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
 }
 
 .go-panel-head p {
@@ -2779,7 +2778,7 @@
 
 .go-modal-head h2 {
   margin: 4px 0 0;
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
   font-size: 28px;
 }
 
@@ -3139,7 +3138,7 @@
 .go-verify-card h1 {
   margin: 10px 0;
   font-size: clamp(28px, 5vw, 40px);
-  font-family: "Poppins", sans-serif;
+  font-family: "Montserrat Variable", sans-serif;
 }
 
 .go-verify-icon {

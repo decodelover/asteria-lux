@@ -1,4 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600;700&family=DM+Sans:wght@400;500;600;700&display=swap");
 
 :root{
   --go-bg:#f7f3ee;
@@ -16,8 +15,8 @@
   --lux-cream:#f7f3ee;
   --lux-white:#fffdf9;
   --lux-line:#e3d9cb;
-  --lux-serif:"Cormorant Garamond",Georgia,serif;
-  --lux-sans:"DM Sans",Arial,sans-serif;
+  --lux-serif:"Montserrat Variable",Arial,sans-serif;
+  --lux-sans:"Montserrat Variable",Arial,sans-serif;
 }
 body{font-family:var(--lux-sans);background:var(--lux-cream);color:var(--lux-ink)}
 button,a,input,select,textarea{ -webkit-tap-highlight-color:transparent; }
