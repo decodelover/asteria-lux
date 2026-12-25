@@ -22,7 +22,7 @@ export function MailStatusBanner() {
     }
   }, [])
 
-  if (!mailMode || mailMode === 'smtp') {
+  if (!mailMode || ['smtp', 'resend'].includes(mailMode)) {
     return null
   }
 
@@ -37,8 +37,8 @@ export function MailStatusBanner() {
         />
         <p>
           {isDisabled
-            ? 'Email delivery is currently offline. Add valid SMTP settings in the admin dashboard before expecting real inbox delivery.'
-            : 'Email is running in local preview mode. Open the verification or order preview links shown in the app until SMTP is configured.'}
+            ? 'Email notifications are temporarily unavailable. Please contact the store if you need help.'
+            : 'Email is running in local preview mode. Open the verification or order preview links shown in the app until email delivery is configured.'}
         </p>
       </div>
     </div>

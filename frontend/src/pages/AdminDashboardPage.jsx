@@ -138,7 +138,7 @@ const createOrderDraft = (order) => ({
   estimatedDeliveryAt: order.estimatedDeliveryAt
     ? String(order.estimatedDeliveryAt).slice(0, 10)
     : '',
-  notifyCustomer: false,
+  notifyCustomer: true,
   paymentReviewNote: order.paymentReviewNote || '',
   paymentStatus: order.paymentStatus || 'pending',
   status: order.status || 'confirmed',
@@ -220,9 +220,17 @@ const createSettingsForm = (settings) => ({
       settings?.email?.requireEmailVerification === undefined
         ? true
         : Boolean(settings?.email?.requireEmailVerification),
+    emailProvider: settings?.email?.emailProvider || 'auto',
+    emailMode: settings?.email?.emailMode || 'disabled',
+    resendFromEmail: settings?.email?.resendFromEmail || '',
+    resendApiKey: '',
+    resendApiKeyConfigured: Boolean(settings?.email?.resendApiKeyConfigured),
+    clearResendKey: false,
+    smtpPassConfigured: Boolean(settings?.email?.smtpPassConfigured),
+    clearSmtpPassword: false,
     smtpFromEmail: settings?.email?.smtpFromEmail || '',
     smtpHost: settings?.email?.smtpHost || '',
-    smtpPass: settings?.email?.smtpPass || '',
+    smtpPass: '',
     smtpPort: settings?.email?.smtpPort || 587,
     smtpSecure: Boolean(settings?.email?.smtpSecure),
     smtpUser: settings?.email?.smtpUser || '',
@@ -456,6 +464,9 @@ export function AdminDashboardPage() {
   const [settingsTestRecipient, setSettingsTestRecipient] = useState('')
   const [productForm, setProductForm] = useState(PRODUCT_DEFAULTS)
   const [productEditorOpen, setProductEditorOpen] = useState(false)
+  const [reviewPanel, setReviewPanel] = useState(null)
+  const [moderatingReviewId, setModeratingReviewId] = useState(null)
+  const reviewRequestSequence = useRef(0)
   const [editingProductId, setEditingProductId] = useState(null)
   const [selectedUserId, setSelectedUserId] = useState(null)
   const [orderDrafts, setOrderDrafts] = useState({})
@@ -751,8 +762,15 @@ export function AdminDashboardPage() {
     } else if (!payments.paystackSecretKey.trim()) {
       delete payments.paystackSecretKey
     }
+    const email = { ...settingsForm.email }
+    delete email.emailMode
+    delete email.resendApiKeyConfigured
+    delete email.smtpPassConfigured
+    if (!email.resendApiKey.trim()) delete email.resendApiKey
+    if (!email.smtpPass.trim()) delete email.smtpPass
     return {
       ...settingsForm,
+      email,
       payments,
       storefront: {
         ...settingsForm.storefront,
@@ -828,6 +846,56 @@ export function AdminDashboardPage() {
     }
   }
 
+  const closeReviewPanel = () => {
+    reviewRequestSequence.current += 1
+    setReviewPanel(null)
+  }
+
+  const loadProductReviews = async (product, offset = 0, scroll = false) => {
+    const requestId = ++reviewRequestSequence.current
+    setReviewPanel({ productId: product.id, productName: product.name, reviews: [], count: 0, offset, limit: 20, loading: true, error: '' })
+    if (scroll) window.setTimeout(() => document.getElementById('admin-product-reviews')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80)
+    try {
+      const result = await api.getAdminProductReviews(product.id, token, { limit: 20, offset })
+      if (requestId !== reviewRequestSequence.current) return
+      setReviewPanel({ productId: product.id, productName: product.name, reviews: result.reviews || [], count: Number(result.count || 0), offset: Number(result.offset || 0), limit: Number(result.limit || 20), loading: false, error: '' })
+    } catch (error) {
+      if (requestId !== reviewRequestSequence.current) return
+      setReviewPanel(current => current && ({ ...current, loading: false, error: error.message || 'Unable to load reviews.' }))
+    }
+  }
+
+  const changeReviewVisibility = async (review) => {
+    if (!reviewPanel || moderatingReviewId) return
+    const nextStatus = review.status === 'hidden' ? 'published' : 'hidden'
+    let reason = ''
+    if (nextStatus === 'hidden') {
+      const input = window.prompt('Only hide spam, abusive or privacy-violating reviews. Enter the moderation reason:')
+      if (input === null) return
+      reason = input.trim()
+      if (!reason || reason.length > 300) {
+        setMessage('Enter a moderation reason of 1–300 characters.')
+        setMessageTone('warning')
+        return
+      }
+    }
+    setModeratingReviewId(review.id)
+    const product = { id: reviewPanel.productId, name: reviewPanel.productName }
+    const offset = reviewPanel.offset
+    const requestId = reviewRequestSequence.current
+    try {
+      await api.moderateAdminReview({ reviewId: review.id, payload: { status: nextStatus, reason }, token })
+      setMessage(nextStatus === 'hidden' ? 'Review hidden from public ratings.' : 'Review visibility restored; verified-purchase rules still apply.')
+      setMessageTone('success')
+      if (requestId === reviewRequestSequence.current) await loadProductReviews(product, offset)
+    } catch (error) {
+      setMessage(error.message || 'Unable to update review visibility.')
+      setMessageTone('warning')
+    } finally {
+      setModeratingReviewId(null)
+    }
+  }
+
   const removeProduct = async (productId) => {
     if (!window.confirm('Remove this product from the storefront?')) {
       return
@@ -836,6 +904,7 @@ export function AdminDashboardPage() {
     await handleAction(
       async () => {
         await api.deleteAdminProduct(productId, token)
+        if (reviewPanel?.productId === productId) closeReviewPanel()
         await loadAdminData()
 
         if (editingProductId === productId) {
@@ -924,15 +993,21 @@ export function AdminDashboardPage() {
     }
   }
 
-  const saveOrder = async (orderNumber) =>
-    handleAction(
-      async () => {
-        await api.updateAdminOrder({ orderNumber, payload: orderDrafts[orderNumber], token })
-        await loadAdminData()
-      },
-      `Order ${orderNumber} updated.`,
-      'Unable to update order.',
-    )
+  const saveOrder = async (orderNumber) => {
+    setSubmitting(true)
+    setMessage('')
+    try {
+      const response = await api.updateAdminOrder({ orderNumber, payload: orderDrafts[orderNumber], token })
+      await loadAdminData()
+      setMessage(response.message || `Order ${orderNumber} updated.`)
+      setMessageTone(response.mailDelivered === false ? 'warning' : 'success')
+    } catch (error) {
+      setMessage(error.message || 'Unable to update order.')
+      setMessageTone('warning')
+    } finally {
+      setSubmitting(false)
+    }
+  }
 
   const emailOrder = async (orderNumber) => {
     const draft = orderDrafts[orderNumber]
@@ -1303,7 +1378,7 @@ export function AdminDashboardPage() {
       >
         {filteredProducts.length > 0 ? (
           <div className="overflow-hidden rounded-lg border border-[#e4dace] bg-[#fffdf9]">
-            <div className="hidden grid-cols-[60px_minmax(0,1.3fr)_120px_120px_120px_110px] gap-3 border-b border-[#e4dace] bg-[#f5ede2] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#766457] lg:grid">
+            <div className="hidden grid-cols-[60px_minmax(0,1.3fr)_120px_120px_120px_160px] gap-3 border-b border-[#e4dace] bg-[#f5ede2] px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#766457] lg:grid">
               <span>No.</span>
               <span>Product</span>
               <span>Category</span>
@@ -1312,7 +1387,7 @@ export function AdminDashboardPage() {
               <span className="text-right">Actions</span>
             </div>
             {filteredProducts.map((product, index) => (
-              <article key={product.id} className={`grid gap-4 border-t border-[#eee6dd] px-4 py-4 first:border-t-0 lg:grid-cols-[60px_minmax(0,1.3fr)_120px_120px_120px_110px] lg:items-center ${editingProductId === product.id ? 'bg-[#f6eee2]' : 'bg-transparent'}`}>
+              <article key={product.id} className={`grid gap-4 border-t border-[#eee6dd] px-4 py-4 first:border-t-0 lg:grid-cols-[60px_minmax(0,1.3fr)_120px_120px_120px_160px] lg:items-center ${editingProductId === product.id ? 'bg-[#f6eee2]' : 'bg-transparent'}`}>
                 <span className="text-sm font-semibold text-[#4d213f]">{index + 1}.</span>
                 <div className="min-w-0 flex items-center gap-3">
                   <img alt={product.name} className="h-14 w-14 rounded-lg object-cover" src={product.imageUrl} />
@@ -1328,6 +1403,7 @@ export function AdminDashboardPage() {
                   <StatusPill tone="slate">Stock {product.stockQuantity}</StatusPill>
                 </div>
                 <div className="flex items-center justify-end gap-2">
+                  <IconActionButton icon="bi-star" label="Moderate product reviews" onClick={() => loadProductReviews(product, 0, true)} />
                   <IconActionButton icon="bi-pencil-square" label="Edit product" onClick={() => editProduct(product)} />
                   <IconActionButton icon="bi-trash3" label="Delete product" tone="danger" onClick={() => removeProduct(product.id)} />
                 </div>
@@ -1338,6 +1414,38 @@ export function AdminDashboardPage() {
           <EmptyState copy="No products matched the current search. Try a different query or add a new item." icon="bi-box-seam" title="No products found" />
         )}
       </Panel>
+
+      {reviewPanel ? (
+        <div id="admin-product-reviews">
+          <Panel title={'Reviews · ' + reviewPanel.productName} icon="bi-star" description="Genuine verified-purchase reviews only. Visibility moderation is for spam, abuse or privacy concerns, never for removing honest negative feedback." actions={<button type="button" className={SECONDARY_BUTTON_CLASS} onClick={closeReviewPanel}>Close reviews</button>}>
+            {reviewPanel.loading ? <p role="status" className="text-sm text-slate-500">Loading reviews…</p> : reviewPanel.error ? <p role="alert" className="text-sm text-red-700">{reviewPanel.error}</p> : reviewPanel.reviews.length ? (
+              <div className="space-y-3">
+                {reviewPanel.reviews.map(review => (
+                  <article key={review.id} className="rounded-lg border border-[#e4dace] bg-[#fffdf9] p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="font-semibold text-[#34252d]">{review.reviewerName} <span className="ml-2 text-sm font-normal text-slate-600">{review.rating}/5</span></p>
+                        <p className="mt-1 text-xs text-slate-500">{formatDate(review.createdAt)}</p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2"><StatusPill tone={review.status === 'hidden' ? 'warning' : 'success'}>{review.status}</StatusPill>{!review.verifiedPurchase && <StatusPill tone="warning">Purchase no longer eligible</StatusPill>}</div>
+                    </div>
+                    {review.comment && <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700">{review.comment}</p>}
+                    {review.moderationReason && <p className="mt-2 text-xs text-slate-500">Moderation reason: {review.moderationReason}</p>}
+                    <button type="button" className={SECONDARY_BUTTON_CLASS} disabled={Boolean(moderatingReviewId)} onClick={() => changeReviewVisibility(review)}>{moderatingReviewId === review.id ? 'Saving…' : review.status === 'hidden' ? 'Restore visibility' : 'Hide review'}</button>
+                  </article>
+                ))}
+                <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
+                  <span>{reviewPanel.offset + 1}–{reviewPanel.offset + reviewPanel.reviews.length} of {reviewPanel.count} reviews</span>
+                  <div className="flex gap-2">
+                    <button type="button" className={SECONDARY_BUTTON_CLASS} disabled={!reviewPanel.offset} onClick={() => loadProductReviews({ id: reviewPanel.productId, name: reviewPanel.productName }, Math.max(0,reviewPanel.offset - reviewPanel.limit))}>Previous</button>
+                    <button type="button" className={SECONDARY_BUTTON_CLASS} disabled={reviewPanel.offset + reviewPanel.limit >= reviewPanel.count} onClick={() => loadProductReviews({ id: reviewPanel.productId, name: reviewPanel.productName }, reviewPanel.offset + reviewPanel.limit)}>Next</button>
+                  </div>
+                </div>
+              </div>
+            ) : <EmptyState copy="No customer has reviewed this product yet." icon="bi-star" title="No reviews" />}
+          </Panel>
+        </div>
+      ) : null}
 
       {productEditorOpen ? (
         <div id="admin-product-editor">
@@ -2364,7 +2472,7 @@ export function AdminDashboardPage() {
       </Panel>
 
       <Panel
-        description="Storefront verification behavior and SMTP settings for verification, order, and admin notification emails."
+        description="Account verification, password resets, order confirmations, tracking updates and contact emails. HTTPS delivery works on Render’s free plan."
         icon="bi-envelope-at"
         title="Email delivery"
       >
@@ -2386,61 +2494,44 @@ export function AdminDashboardPage() {
             }
           />
 
-          <Field label="SMTP from">
-            <input
-              className={INPUT_CLASS}
-              value={settingsForm.email.smtpFromEmail}
-              onChange={(event) => updateSettingsField('email', 'smtpFromEmail', event.target.value)}
-            />
+          <div className="lg:col-span-2 rounded-xl border border-[#e4dace] bg-[#faf6f0] p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-semibold text-[#4d213f]">Transactional email connection</p>
+              <p className="mt-1 text-sm text-slate-600">Add a verified sender with a sending-only Resend key, then send a test to your own inbox. Confirm receipt before requiring verification.</p>
+            </div>
+            <StatusPill tone={['resend', 'smtp'].includes(settingsForm.email.emailMode) ? 'success' : 'warning'}>
+              {['resend', 'smtp'].includes(settingsForm.email.emailMode) ? 'Configured · test receipt' : 'Not connected'}
+            </StatusPill>
+          </div>
+          <Field label="Delivery provider">
+            <select className={INPUT_CLASS} value={settingsForm.email.emailProvider} onChange={(event) => updateSettingsField('email', 'emailProvider', event.target.value)}>
+              <option value="auto">Automatic (HTTPS preferred)</option>
+              <option value="resend">Resend (HTTPS – recommended)</option>
+              <option value="smtp">SMTP (paid hosting or supported port)</option>
+              <option value="disabled">Off</option>
+            </select>
           </Field>
-
-          <Field label="SMTP host">
-            <input
-              className={INPUT_CLASS}
-              value={settingsForm.email.smtpHost}
-              onChange={(event) => updateSettingsField('email', 'smtpHost', event.target.value)}
-            />
-          </Field>
-
-          <Field label="SMTP port">
-            <input
-              className={INPUT_CLASS}
-              value={settingsForm.email.smtpPort}
-              onChange={(event) => updateSettingsField('email', 'smtpPort', event.target.value)}
-            />
-          </Field>
-
-          <Field label="SMTP user">
-            <input
-              className={INPUT_CLASS}
-              value={settingsForm.email.smtpUser}
-              onChange={(event) => updateSettingsField('email', 'smtpUser', event.target.value)}
-            />
-          </Field>
-
-          <Field label="SMTP password">
-            <input
-              className={INPUT_CLASS}
-              type="password"
-              value={settingsForm.email.smtpPass}
-              onChange={(event) => updateSettingsField('email', 'smtpPass', event.target.value)}
-            />
-          </Field>
-
           <Field label="Support inbox">
-            <input
-              className={INPUT_CLASS}
-              value={settingsForm.email.supportEmail}
-              onChange={(event) => updateSettingsField('email', 'supportEmail', event.target.value)}
-            />
+            <input className={INPUT_CLASS} type="email" value={settingsForm.email.supportEmail} onChange={(event) => updateSettingsField('email', 'supportEmail', event.target.value)} />
           </Field>
-
-          <ToggleField
-            checked={settingsForm.email.smtpSecure}
-            copy="Use secure SMTP"
-            hint="Enable this if your SMTP provider requires a secure connection."
-            onChange={(event) => updateSettingsField('email', 'smtpSecure', event.target.checked)}
-          />
+          {['auto','resend'].includes(settingsForm.email.emailProvider) && <>
+            <Field label="Verified sender email">
+              <input className={INPUT_CLASS} type="email" placeholder="orders@your-verified-domain.com" value={settingsForm.email.resendFromEmail} onChange={(event) => updateSettingsField('email', 'resendFromEmail', event.target.value)} />
+            </Field>
+            <Field label="Resend sending API key">
+              <input className={INPUT_CLASS} type="password" maxLength="255" autoComplete="new-password" spellCheck={false} disabled={settingsForm.email.clearResendKey} placeholder={settingsForm.email.resendApiKeyConfigured ? 'Stored securely; leave blank to keep it' : 're_…'} value={settingsForm.email.resendApiKey} onChange={(event) => updateSettingsField('email', 'resendApiKey', event.target.value)} />
+            </Field>
+            <ToggleField checked={settingsForm.email.clearResendKey} copy="Remove stored Resend key" hint="Removes the key stored by Asteria on save. Environment credentials must be removed in Render." onChange={(event) => updateSettingsField('email', 'clearResendKey', event.target.checked)} />
+          </>}
+          {settingsForm.email.emailProvider === 'smtp' && <>
+            <Field label="SMTP from"><input className={INPUT_CLASS} value={settingsForm.email.smtpFromEmail} onChange={(event) => updateSettingsField('email', 'smtpFromEmail', event.target.value)} /></Field>
+            <Field label="SMTP host"><input className={INPUT_CLASS} value={settingsForm.email.smtpHost} onChange={(event) => updateSettingsField('email', 'smtpHost', event.target.value)} /></Field>
+            <Field label="SMTP port"><input className={INPUT_CLASS} type="number" value={settingsForm.email.smtpPort} onChange={(event) => updateSettingsField('email', 'smtpPort', event.target.value)} /></Field>
+            <Field label="SMTP user"><input className={INPUT_CLASS} value={settingsForm.email.smtpUser} onChange={(event) => updateSettingsField('email', 'smtpUser', event.target.value)} /></Field>
+            <Field label="SMTP password"><input className={INPUT_CLASS} type="password" autoComplete="new-password" disabled={settingsForm.email.clearSmtpPassword} placeholder={settingsForm.email.smtpPassConfigured ? 'Stored; leave blank to keep it' : 'SMTP password'} value={settingsForm.email.smtpPass} onChange={(event) => updateSettingsField('email', 'smtpPass', event.target.value)} /></Field>
+            <ToggleField checked={settingsForm.email.clearSmtpPassword} copy="Remove SMTP password" hint="Clears SMTP credentials on save." onChange={(event) => updateSettingsField('email', 'clearSmtpPassword', event.target.checked)} />
+            <ToggleField checked={settingsForm.email.smtpSecure} copy="Use secure SMTP" hint="Enable when your provider requires implicit TLS." onChange={(event) => updateSettingsField('email', 'smtpSecure', event.target.checked)} />
+          </>}
 
           <Field label="Test recipient">
             <input
@@ -2458,7 +2549,7 @@ export function AdminDashboardPage() {
               <span>Save & send test email</span>
             </button>
             <p className="text-sm text-slate-500">
-              This saves the current SMTP settings first, then sends a test message to confirm delivery.
+              Saves your settings, then sends a test message. Confirm it arrives in the recipient inbox.
             </p>
           </div>
         </div>

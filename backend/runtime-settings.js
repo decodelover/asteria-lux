@@ -1,6 +1,7 @@
 require('dotenv').config();
 
 const db = require('./db');
+const { encryptMailKey, validResendKey, validSenderAddress, getResendKey, resolveEmailMode } = require('./mail-credentials');
 
 const DEFAULT_PORT = Number(process.env.PORT || 5000);
 const MIN_FEATURED_VIDEO_COUNT = 2;
@@ -248,6 +249,9 @@ const createDefaultSettings = () => ({
       255,
       `http://localhost:${DEFAULT_PORT}`,
     ),
+    emailProvider: 'auto',
+    resendFromEmail: normalizeOptionalText(process.env.RESEND_FROM_EMAIL, 255),
+    resendApiKeyEncrypted: '',
     requireEmailVerification: parseBoolean(process.env.EMAIL_VERIFICATION_REQUIRED, true),
     smtpFromEmail: normalizeOptionalText(process.env.SMTP_FROM_EMAIL, 255),
     smtpHost: normalizeOptionalText(process.env.SMTP_HOST, 255),
@@ -298,6 +302,9 @@ const normalizeGroup = (key, input = {}, defaults = createDefaultSettings()[key]
     case 'email':
       return {
         appBaseUrl: pickText(input, 'appBaseUrl', 255, defaults.appBaseUrl),
+        emailProvider: ['auto','resend','smtp','disabled'].includes(input.emailProvider) ? input.emailProvider : defaults.emailProvider,
+        resendFromEmail: pickOptionalText(input, 'resendFromEmail', 255, defaults.resendFromEmail),
+        resendApiKeyEncrypted: pickOptionalText(input, 'resendApiKeyEncrypted', 1000, defaults.resendApiKeyEncrypted),
         requireEmailVerification: pickBoolean(
           input,
           'requireEmailVerification',
@@ -349,6 +356,12 @@ const getPaystackMode = (settings) => {
 
 const sanitizeAdminSettings = (settings) => ({
   ...settings,
+  email: {
+    ...Object.fromEntries(Object.entries(settings.email).filter(([key]) => !['resendApiKeyEncrypted', 'smtpPass'].includes(key))),
+    resendApiKeyConfigured: validResendKey(getResendKey(settings)),
+    smtpPassConfigured: Boolean(settings.email.smtpPass),
+    emailMode: resolveEmailMode(settings),
+  },
   payments: {
     ...settings.payments,
     paystackSecretKey: '',
@@ -375,10 +388,45 @@ const saveRuntimeSettings = async (partialSettings = {}, adminId = null, client 
 
   for (const key of knownKeys) {
     if (partialSettings[key] && typeof partialSettings[key] === 'object' && !Array.isArray(partialSettings[key])) {
-      nextSettings[key] = normalizeGroup(key, partialSettings[key], currentSettings[key]);
+      const patch = { ...partialSettings[key] };
+      if (key === 'email') {
+        // Ciphertext never crosses the admin API. Only owner-supplied new keys can replace it.
+        delete patch.resendApiKeyEncrypted;
+        if (hasOwn(patch, 'emailProvider') && !['auto','resend','smtp','disabled'].includes(patch.emailProvider)) {
+          throw Object.assign(new Error('Choose a supported email provider.'), { status: 400 });
+        }
+        if (hasOwn(patch, 'resendApiKey') && patch.resendApiKey !== '') {
+          if (typeof patch.resendApiKey !== 'string' || !validResendKey(patch.resendApiKey.trim())) {
+            throw Object.assign(new Error('Enter a valid Resend sending API key.'), { status: 400 });
+          }
+          patch.resendApiKeyEncrypted = encryptMailKey(patch.resendApiKey.trim());
+        }
+        if (patch.clearResendKey === true) patch.resendApiKeyEncrypted = '';
+        if (patch.smtpPass === '') delete patch.smtpPass;
+        if (patch.clearSmtpPassword === true) patch.smtpPass = '';
+        if (hasOwn(patch, 'appBaseUrl') && process.env.NODE_ENV === 'production') {
+          let siteUrl;
+          try { siteUrl = new URL(patch.appBaseUrl); } catch { /* handled below */ }
+          const allowedOrigins = String(process.env.FRONTEND_URL || '').split(',').map(value => { try { return new URL(value.trim()).origin; } catch { return ''; } }).filter(Boolean);
+          if (!siteUrl || siteUrl.protocol !== 'https:' || siteUrl.username || siteUrl.password || siteUrl.pathname !== '/' || siteUrl.search || siteUrl.hash || (allowedOrigins.length && !allowedOrigins.includes(siteUrl.origin))) {
+            throw Object.assign(new Error('Use the configured HTTPS storefront URL for secure account and tracking links.'), { status: 400 });
+          }
+          patch.appBaseUrl = siteUrl.origin;
+        }
+        if (patch.resendFromEmail && !validSenderAddress(String(patch.resendFromEmail).trim())) {
+          throw Object.assign(new Error('Enter a verified sender email address, without a display name.'), { status: 400 });
+        }
+      }
+      nextSettings[key] = normalizeGroup(key, patch, currentSettings[key]);
     }
   }
 
+  if (partialSettings.email && nextSettings.email.requireEmailVerification &&
+      !['resend','smtp'].includes(resolveEmailMode(nextSettings)) &&
+      (!currentSettings.email.requireEmailVerification || ['resend','smtp'].includes(resolveEmailMode(currentSettings))) &&
+      process.env.NODE_ENV === 'production') {
+    throw Object.assign(new Error('Connect and test email delivery before requiring new customers to verify their email.'), { status: 400 });
+  }
   const paymentError = validatePaystackTransition(currentSettings, nextSettings);
   if (paymentError) {
     const error = new Error(paymentError);

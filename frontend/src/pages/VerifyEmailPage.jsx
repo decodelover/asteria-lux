@@ -124,7 +124,7 @@ export function VerifyEmailPage() {
     }
   }
 
-  const isPreviewMode = Boolean(mailMode && mailMode !== 'smtp')
+  const isPreviewMode = mailMode === 'preview'
   const signInPath = buildSignInPath(email, state.status === 'success')
 
   return (

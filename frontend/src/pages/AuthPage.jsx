@@ -110,7 +110,7 @@ export function AuthPage() {
     }
   }
 
-  const isPreviewMode = Boolean(mailMode && mailMode !== 'smtp')
+  const isPreviewMode = mailMode === 'preview'
 
   return (
     <main className="page-shell grid gap-6 lg:grid-cols-[0.9fr_1.1fr]">
@@ -157,9 +157,9 @@ export function AuthPage() {
               Mail status
             </p>
             <p className="mt-3 text-sm leading-6 text-[#efe3d2]">
-              {mailMode === 'smtp'
+              {['smtp', 'resend'].includes(mailMode)
                 ? 'Real inbox delivery is connected.'
-                : 'If inbox delivery is not connected yet, the interface shows preview links instead of pretending the email arrived.'}
+                : 'Verification messages depend on the store’s email connection.'}
             </p>
           </div>
           <div className="metric-card">
@@ -340,7 +340,7 @@ export function AuthPage() {
               )}
               {isPreviewMode && (
                 <p className="mt-2 text-xs uppercase tracking-[0.18em] opacity-75">
-                  SMTP is not connected, so this is a local verification path instead of a
+                  Email is in development preview, so this is a local verification path instead of a
                   real inbox delivery.
                 </p>
               )}

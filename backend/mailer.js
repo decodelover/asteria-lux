@@ -3,8 +3,8 @@ const crypto = require('crypto');
 const nodemailer = require('nodemailer');
 
 const { getRuntimeSettings } = require('./runtime-settings');
+const { getResendKey, resolveEmailMode } = require('./mail-credentials');
 
-const isProduction = process.env.NODE_ENV === 'production';
 const FALLBACK_STORE_NAME = 'Asteria Luxury House';
 const SMTP_CONNECTION_TIMEOUT_MS = Number(process.env.SMTP_CONNECTION_TIMEOUT_MS || 10000);
 const SMTP_GREETING_TIMEOUT_MS = Number(process.env.SMTP_GREETING_TIMEOUT_MS || 10000);
@@ -13,7 +13,6 @@ const MAIL_SEND_TIMEOUT_MS = Number(process.env.MAIL_SEND_TIMEOUT_MS || 15000);
 
 let cachedMailer = null;
 let cachedMailerKey = '';
-let currentMailMode = isProduction ? 'disabled' : 'preview';
 
 const escapeHtml = (value) =>
   String(value ?? '')
@@ -39,20 +38,7 @@ const buildMailbox = (displayName, value) => {
   return emailAddress ? `${displayName} <${emailAddress}>` : '';
 };
 
-const resolveMailMode = (settings) => {
-  const hasSmtpConfig = Boolean(
-    settings?.email?.smtpHost &&
-      settings?.email?.smtpPort &&
-      settings?.email?.smtpUser &&
-      settings?.email?.smtpPass,
-  );
-
-  if (hasSmtpConfig) {
-    return 'smtp';
-  }
-
-  return isProduction ? 'disabled' : 'preview';
-};
+const resolveMailMode = resolveEmailMode;
 
 const withTimeout = (promise, timeoutMs, message) =>
   new Promise((resolve, reject) => {
@@ -79,7 +65,7 @@ const getMailMode = async () => {
 
 const getPublicSiteUrl = async () => {
   const settings = await getRuntimeSettings();
-  return settings.email.appBaseUrl;
+  return settings.email.appBaseUrl.replace(/\/+$/, '');
 };
 
 const getBrandContext = (settings) => {
@@ -88,7 +74,9 @@ const getBrandContext = (settings) => {
     settings?.brand?.supportEmail || settings?.email?.supportEmail || '',
   );
   const senderEmail = extractEmailAddress(
-    settings?.email?.smtpFromEmail || settings?.email?.smtpUser || supportEmail || '',
+    resolveMailMode(settings) === 'resend'
+      ? settings.email.resendFromEmail
+      : settings?.email?.smtpFromEmail || settings?.email?.smtpUser || supportEmail || '',
   );
 
   return {
@@ -162,6 +150,9 @@ const buildMailerKey = (settings, mode) =>
         secure: settings.email.smtpSecure,
         supportEmail: settings.email.supportEmail,
         user: settings.email.smtpUser,
+        pass: settings.email.smtpPass,
+        resendFrom: settings.email.resendFromEmail,
+        resendKey: getResendKey(settings),
       }),
     )
     .digest('hex');
@@ -190,8 +181,39 @@ const createPreviewMailer = async () => {
 const createMailer = async (settings) => {
   const resolvedMode = resolveMailMode(settings);
 
+  if (resolvedMode === 'resend') {
+
+    const apiKey = getResendKey(settings);
+    return {
+      mode: 'resend',
+      transporter: {
+        async sendMail({ from, html, replyTo, subject, text, to }) {
+          const response = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+              'Idempotency-Key': crypto.randomUUID(),
+            },
+            signal: AbortSignal.timeout(MAIL_SEND_TIMEOUT_MS),
+            redirect: 'error',
+            body: JSON.stringify({ from, to: [to], subject, html, text, ...(replyTo ? { reply_to: extractEmailAddress(replyTo) } : {}) }),
+          });
+          if (!response.ok) {
+            const message = response.status === 401 || response.status === 403
+              ? 'Email provider refused the key or sender. Check the verified sender and sending permissions.'
+              : 'Email provider could not accept the message. Please try again.';
+            throw new Error(message);
+          }
+          const result = await response.json();
+          if (!result.id) throw new Error('Email provider did not return a message ID.');
+          return { messageId: result.id };
+        },
+      },
+    };
+  }
   if (resolvedMode === 'smtp') {
-    currentMailMode = 'smtp';
+
     return {
       mode: 'smtp',
       transporter: nodemailer.createTransport({
@@ -212,7 +234,7 @@ const createMailer = async (settings) => {
   }
 
   if (resolvedMode === 'disabled') {
-    currentMailMode = 'disabled';
+
     return {
       initError: 'Email delivery is not configured in production.',
       mode: 'disabled',
@@ -222,10 +244,10 @@ const createMailer = async (settings) => {
 
   try {
     const previewMailer = await createPreviewMailer();
-    currentMailMode = previewMailer.mode;
+
     return previewMailer;
   } catch (error) {
-    currentMailMode = 'disabled';
+
     console.warn('Preview email setup failed. Email delivery is disabled.', error);
 
     return {
@@ -237,7 +259,7 @@ const createMailer = async (settings) => {
 };
 
 const getMailer = async (settings) => {
-  const mode = await getMailMode();
+  const mode = resolveMailMode(settings);
   const key = buildMailerKey(settings, mode);
 
   if (cachedMailer && cachedMailerKey === key) {
@@ -269,7 +291,7 @@ const sendMail = async ({ html, subject, text, to }) => {
   const brandedText = buildBrandedText({ settings, subject: brandedSubject, text });
 
   if (!mailer.transporter) {
-    console.log(`Mail not sent because email delivery is disabled. Subject: ${subject} To: ${to}`);
+    console.log('Mail not sent because email delivery is disabled.');
     return {
       delivered: false,
       error: mailer.initError || 'Email delivery is disabled.',
@@ -305,11 +327,11 @@ const sendMail = async ({ html, subject, text, to }) => {
       previewUrl,
     };
   } catch (error) {
-    console.error(`Mail delivery failed for ${to}:`, error);
+    console.error('Mail delivery failed.', mailer.mode);
 
     return {
       delivered: false,
-      error: error.message || 'Mail delivery failed.',
+      error: mailer.mode === 'resend' && /^Email provider/.test(error.message || '') ? error.message : 'Mail delivery failed. Check email configuration and try again.',
       mode: mailer.mode,
       previewUrl: null,
     };
@@ -324,7 +346,7 @@ const sendVerificationEmail = async ({ email, fullName, token }) => {
     html: `
       <div style="font-family: Arial, sans-serif; color: #201713; line-height: 1.6;">
         <h2>Verify your email</h2>
-        <p>Hello ${fullName},</p>
+        <p>Hello ${escapeHtml(fullName)},</p>
         <p>Confirm your account to unlock account updates and order tracking.</p>
         <p>
           <a href="${verificationUrl}" style="display:inline-block;padding:12px 18px;background:#1f1713;color:#ffffff;text-decoration:none;border-radius:999px;">
@@ -354,7 +376,7 @@ const sendPasswordResetEmail = async ({ email, fullName, token }) => {
     html: `
       <div style="font-family: Arial, sans-serif; color: #201713; line-height: 1.6;">
         <h2>Reset your password</h2>
-        <p>Hello ${fullName},</p>
+        <p>Hello ${escapeHtml(fullName)},</p>
         <p>We received a request to reset the password for your Asteria account.</p>
         <p>
           <a href="${resetUrl}" style="display:inline-block;padding:12px 18px;background:#1f1713;color:#ffffff;text-decoration:none;border-radius:999px;">
@@ -383,8 +405,9 @@ const sendOrderConfirmationEmail = async ({ items, order }) => {
   return sendMail({
     html: `
       <div style="font-family: Arial, sans-serif; color: #201713; line-height: 1.6;">
-        <h2>Your order ${order.orderNumber} is confirmed</h2>
-        <p>Hello ${order.customerName},</p>
+        <h2>${order.paymentMode === 'test' ? 'Test order' : 'Order'} ${escapeHtml(order.orderNumber)} is confirmed</h2>
+        ${order.paymentMode === 'test' ? '<p><strong>TEST MODE:</strong> No real charge or shipment will take place.</p>' : ''}
+        <p>Hello ${escapeHtml(order.customerName)},</p>
         <p>We have received your order for ${items.length} item(s).</p>
         <p>
           Payment method:
@@ -394,16 +417,17 @@ const sendOrderConfirmationEmail = async ({ items, order }) => {
           ${items
             .map(
               (item) =>
-                `<li>${item.quantity} x ${item.name} - ${formatMoney(item.lineTotal, settings)}</li>`,
+                `<li>${escapeHtml(item.quantity)} x ${escapeHtml(item.name)} - ${formatMoney(item.lineTotal, settings)}</li>`,
             )
             .join('')}
         </ul>
         <p>Total: <strong>${formatMoney(order.total, settings)}</strong></p>
-        <p>Shipping to: ${order.shippingAddress}, ${order.shippingCity}, ${order.shippingCountry}</p>
+        <p>Shipping to: ${escapeHtml(order.shippingAddress)}, ${escapeHtml(order.shippingCity)}, ${escapeHtml(order.shippingCountry)}</p>
+        <p><a href="${escapeHtml(settings.email.appBaseUrl.replace(/\/+$/, ''))}/?tab=account&amp;mode=signin&amp;section=tracking">View your order status</a></p>
       </div>
     `,
-    subject: `Order confirmation ${order.orderNumber}`,
-    text: `Your order ${order.orderNumber} is confirmed. Total: ${formatMoney(order.total, settings)}`,
+    subject: `${order.paymentMode === 'test' ? 'Test order' : 'Order'} confirmation ${order.orderNumber}`,
+    text: `${order.paymentMode === 'test' ? 'TEST MODE: No real charge or shipment. ' : ''}Your order ${order.orderNumber} is confirmed. Total: ${formatMoney(order.total, settings)}`,
     to: order.customerEmail,
   });
 };
@@ -415,8 +439,8 @@ const sendBankTransferSubmissionEmail = async ({ order }) => {
     html: `
       <div style="font-family: Arial, sans-serif; color: #201713; line-height: 1.6;">
         <h2>We received your bank transfer proof</h2>
-        <p>Hello ${order.customerName},</p>
-        <p>Your order <strong>${order.orderNumber}</strong> is now awaiting payment review.</p>
+        <p>Hello ${escapeHtml(order.customerName)},</p>
+        <p>Your order <strong>${escapeHtml(order.orderNumber)}</strong> is now awaiting payment review.</p>
         <p>Our team will confirm the transfer and update your order status as soon as possible.</p>
         <p>Total submitted: <strong>${formatMoney(order.total, settings)}</strong></p>
       </div>
@@ -443,15 +467,15 @@ const sendBankTransferNotificationEmail = async ({ items, order }) => {
     html: `
       <div style="font-family: Arial, sans-serif; color: #201713; line-height: 1.6;">
         <h2>New bank transfer proof submitted</h2>
-        <p><strong>Order:</strong> ${order.orderNumber}</p>
-        <p><strong>Customer:</strong> ${order.customerName} (${order.customerEmail})</p>
+        <p><strong>Order:</strong> ${escapeHtml(order.orderNumber)}</p>
+        <p><strong>Customer:</strong> ${escapeHtml(order.customerName)} (${escapeHtml(order.customerEmail)})</p>
         <p><strong>Total:</strong> ${formatMoney(order.total, settings)}</p>
         <p>Sign in to the administrator dashboard and open this order to review the private payment proof.</p>
         <ul>
           ${items
             .map(
               (item) =>
-                `<li>${item.quantity} x ${item.name} - ${formatMoney(item.lineTotal, settings)}</li>`,
+                `<li>${escapeHtml(item.quantity)} x ${escapeHtml(item.name)} - ${formatMoney(item.lineTotal, settings)}</li>`,
             )
             .join('')}
         </ul>
@@ -468,7 +492,7 @@ const sendNewsletterConfirmationEmail = async ({ email, fullName }) =>
     html: `
       <div style="font-family: Arial, sans-serif; color: #201713; line-height: 1.6;">
         <h2>You are subscribed</h2>
-        <p>${fullName || 'Hello'},</p>
+        <p>${escapeHtml(fullName || 'Hello')},</p>
         <p>You will now receive product updates, launches, and store news.</p>
       </div>
     `,
@@ -482,8 +506,8 @@ const sendContactAcknowledgementEmail = async ({ email, fullName, subject }) =>
     html: `
       <div style="font-family: Arial, sans-serif; color: #201713; line-height: 1.6;">
         <h2>We received your message</h2>
-        <p>Hello ${fullName},</p>
-        <p>Thanks for contacting us about "${subject}".</p>
+        <p>Hello ${escapeHtml(fullName)},</p>
+        <p>Thanks for contacting us about "${escapeHtml(subject)}".</p>
         <p>Our team will reply as soon as possible.</p>
       </div>
     `,
@@ -508,11 +532,11 @@ const sendContactNotificationEmail = async ({ email, fullName, message, subject 
     html: `
       <div style="font-family: Arial, sans-serif; color: #201713; line-height: 1.6;">
         <h2>New contact request</h2>
-        <p><strong>Name:</strong> ${fullName}</p>
-        <p><strong>Email:</strong> ${email}</p>
-        <p><strong>Subject:</strong> ${subject}</p>
+        <p><strong>Name:</strong> ${escapeHtml(fullName)}</p>
+        <p><strong>Email:</strong> ${escapeHtml(email)}</p>
+        <p><strong>Subject:</strong> ${escapeHtml(subject)}</p>
         <p><strong>Message:</strong></p>
-        <p>${message}</p>
+        <p>${escapeHtml(message)}</p>
       </div>
     `,
     subject: `New contact message: ${subject}`,
@@ -525,8 +549,8 @@ const sendManualCustomerEmail = async ({ email, message, subject }) =>
   sendMail({
     html: `
       <div style="font-family: Arial, sans-serif; color: #201713; line-height: 1.6;">
-        <h2>${subject}</h2>
-        <p>${String(message || '').replace(/\n/g, '<br />')}</p>
+        <h2>${escapeHtml(subject)}</h2>
+        <p>${escapeHtml(message).replace(/\n/g, '<br />')}</p>
       </div>
     `,
     subject,

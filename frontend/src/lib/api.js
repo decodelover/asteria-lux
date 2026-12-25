@@ -176,6 +176,26 @@ export const api = {
 
   getProduct: (productId) => request(`/products/${productId}`),
 
+  getProductReviews: (productId, token) => request(`/products/${productId}/reviews`, { token }),
+
+  getAdminProductReviews: (productId, token, {limit=20,offset=0}={}) => request(`/admin/products/${productId}/reviews`, { token, query:{limit,offset} }),
+
+  moderateAdminReview: ({ reviewId, payload, token }) =>
+    request(`/admin/reviews/${reviewId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+      token,
+    }),
+
+
+  submitProductReview: (productId, payload, token) =>
+    request(`/products/${productId}/reviews`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      token,
+    }),
+
+
   getProfile: (token) =>
     request('/auth/me', {
       token,

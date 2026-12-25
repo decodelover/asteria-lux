@@ -39,6 +39,7 @@ const {
   buildPaymentConfig,
   getPublicSiteSettings,
   getRuntimeSettings,
+  getPaystackMode,
   getAdminRuntimeSettings,
   sanitizeAdminSettings,
   isBankTransferEnabled,
@@ -65,6 +66,7 @@ const {
 } = require('./mailer');
 
 const { extensionFor, validateUploadedFile, privateProofFilename } = require('./upload-safety');
+const { PUBLIC_PRODUCT_REVIEW_JOIN, listPublicReviews, submitReview, listAdminReviews, moderateReview } = require('./reviews');
 
 const app = express();
 
@@ -434,8 +436,8 @@ const buildReadinessReport = ({ emailMode, settings }) => {
     warnings.push('BACKEND_PUBLIC_URL still points to localhost and should be replaced with the live API domain.');
   }
 
-  if (emailMode !== 'smtp') {
-    warnings.push('SMTP email delivery is not configured, so verification and order emails will not reach real inboxes in production.');
+  if (!['smtp', 'resend'].includes(emailMode)) {
+    warnings.push('Transactional email delivery is not configured, so verification and order emails will not reach real inboxes in production.');
   }
 
   if (!isPaystackEnabled(settings) && !isBankTransferEnabled(settings)) {
@@ -501,7 +503,7 @@ const buildMailMessage = ({
     return successMessage;
   }
 
-  if (delivery?.mode === 'smtp') {
+  if (['smtp', 'resend'].includes(delivery?.mode)) {
     return smtpFailureMessage;
   }
 
@@ -756,6 +758,7 @@ const createOrderRecord = async ({
         payment_reference,
         payment_status,
         payment_currency,
+        payment_mode,
         payment_proof_path,
         payment_proof_name,
         paid_at,
@@ -767,7 +770,7 @@ const createOrderRecord = async ({
       VALUES (
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
         $11, $12, $13, $14, $15, $16, $17, $18,
-        $19, $20, $21, $22, CURRENT_TIMESTAMP
+        $19, $20, $21, $22, $23, CURRENT_TIMESTAMP
       )
       RETURNING *;
     `,
@@ -788,6 +791,7 @@ const createOrderRecord = async ({
       payment.reference || null,
       payment.status,
       payment.currency || 'NGN',
+      payment.mode || 'unknown',
       payment.proofPath || null,
       payment.proofName || null,
       payment.paidAt || null,
@@ -947,6 +951,18 @@ const finalizePaystackAttempt = async ({ gatewayResponse, reference }) => {
       throw error;
     }
 
+    // Prefer the explicit provider domain. Known test attempts stay test even
+    // when a legacy/mock gateway response omits its domain. Missing live
+    // verification remains unknown and is never eligible for real reviews.
+    const gatewayDomain = ['test','live'].includes(gatewayResponse?.domain) ? gatewayResponse.domain : 'unknown';
+    const attemptMode = ['test','live'].includes(attempt.payment_mode) ? attempt.payment_mode : 'unknown';
+    if (gatewayDomain !== 'unknown' && attemptMode !== 'unknown' && gatewayDomain !== attemptMode) {
+      const error = new Error('Verified payment mode does not match the payment attempt.');
+      error.status = 409;
+      throw error;
+    }
+    const verifiedPaymentMode = gatewayDomain !== 'unknown' ? gatewayDomain : attemptMode === 'test' ? 'test' : 'unknown';
+
     await lockProductInventory(items, client);
 
     const order = await createOrderRecord({
@@ -964,6 +980,7 @@ const finalizePaystackAttempt = async ({ gatewayResponse, reference }) => {
       payment: {
         currency: attempt.currency,
         method: 'paystack',
+        mode: verifiedPaymentMode,
         orderStatus: 'confirmed',
         paidAt: new Date(),
         provider: 'paystack',
@@ -985,12 +1002,13 @@ const finalizePaystackAttempt = async ({ gatewayResponse, reference }) => {
         SET
           gateway_response = $1,
           order_id = $2,
+          payment_mode = $4,
           paid_at = CURRENT_TIMESTAMP,
           status = 'paid',
           updated_at = CURRENT_TIMESTAMP
         WHERE id = $3;
       `,
-      [JSON.stringify(gatewayResponse), order.id, attempt.id],
+      [JSON.stringify(gatewayResponse), order.id, attempt.id, verifiedPaymentMode],
     );
 
     await client.query('COMMIT');
@@ -1612,7 +1630,7 @@ api.get(
     const readiness = buildReadinessReport({ emailMode, settings });
 
     res.status(200).json({
-      emailConfigured: emailMode === 'smtp',
+      emailConfigured: ['smtp', 'resend'].includes(emailMode),
       emailMode,
       paymentConfig: buildPaymentConfig(settings),
       readiness,
@@ -1687,17 +1705,20 @@ api.get(
     const result = await db.query(
       `
         SELECT
-          id,
-          name,
-          description,
-          price,
-          category,
-          image_url,
-          stock_quantity,
-          badge,
-          featured,
-          created_at
-        FROM products
+          p.id,
+          p.name,
+          p.description,
+          p.price,
+          p.category,
+          p.image_url,
+          p.stock_quantity,
+          p.badge,
+          p.featured,
+          p.created_at,
+          review_stats.average_rating,
+          COALESCE(review_stats.review_count, 0)::int AS review_count
+        FROM products p
+        ${PUBLIC_PRODUCT_REVIEW_JOIN}
         ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
         ORDER BY ${orderByMap[sort] || orderByMap.featured};
       `,
@@ -1724,18 +1745,21 @@ api.get(
     const result = await db.query(
       `
         SELECT
-          id,
-          name,
-          description,
-          price,
-          category,
-          image_url,
-          stock_quantity,
-          badge,
-          featured,
-          created_at
-        FROM products
-        WHERE id = $1
+          p.id,
+          p.name,
+          p.description,
+          p.price,
+          p.category,
+          p.image_url,
+          p.stock_quantity,
+          p.badge,
+          p.featured,
+          p.created_at,
+          review_stats.average_rating,
+          COALESCE(review_stats.review_count, 0)::int AS review_count
+        FROM products p
+        ${PUBLIC_PRODUCT_REVIEW_JOIN}
+        WHERE p.id = $1
         LIMIT 1;
       `,
       [productId],
@@ -1748,6 +1772,35 @@ api.get(
     res.status(200).json({
       success: true,
       product: mapProductRow(result.rows[0]),
+    });
+  }),
+);
+
+const parseReviewRouteId = (value) => /^[1-9]\d{0,9}$/.test(String(value || '')) ? Number(value) : null;
+
+api.get(
+  '/products/:productId/reviews',
+  handleAsync(async (req, res) => {
+    const productId = parseReviewRouteId(req.params.productId);
+    const user = await resolveAuthenticatedUser(req);
+    const result = await listPublicReviews(db, productId, { userId: user?.id, limit: req.query.limit, offset: req.query.offset });
+    res.status(200).json({ success: true, ...result });
+  }),
+);
+
+api.post(
+  '/products/:productId/reviews',
+  publicWriteLimiter,
+  requireAuth,
+  handleAsync(async (req, res) => {
+    const productId = parseReviewRouteId(req.params.productId);
+    const result = await submitReview(db, productId, req.user, req.body || {});
+    res.status(result.created ? 201 : 200).json({
+      success: true,
+      message: result.review.status === 'hidden'
+        ? 'Your review was saved. It remains hidden under the store moderation policy.'
+        : result.created ? 'Thank you for sharing your verified purchase review.' : 'Your review was updated.',
+      ...result,
     });
   }),
 );
@@ -2335,7 +2388,7 @@ api.post(
       });
 
       if (!resetMail.delivery.delivered) {
-        console.warn(`Password reset email could not be delivered for ${user.email}: ${resetMail.delivery.error || 'Unknown email error.'}`);
+        console.warn('Password reset email could not be sent.');
       }
 
       res.status(200).json({
@@ -2891,8 +2944,8 @@ api.post(
       mailMode: mail.mode,
       mailPreviewUrl: mail.previewUrl || undefined,
       message: mail.delivered
-        ? `Test email sent to ${to}.`
-        : `Test email could not be delivered to ${to}.`,
+        ? `Test email accepted by the provider for ${to}. Check the inbox to confirm receipt.`
+        : `Test email could not be sent to ${to}. ${mail.error || 'Check email settings.'}`,
       success: true,
     });
   }),
@@ -3050,6 +3103,29 @@ api.delete(
       message: 'Product removed successfully.',
       success: true,
     });
+  }),
+);
+
+api.get(
+  '/admin/products/:productId/reviews',
+  requireAdmin,
+  requireAdminCapability('products'),
+  handleAsync(async (req, res) => {
+    const productId = parseReviewRouteId(req.params.productId);
+    const result = await listAdminReviews(db, productId, { limit: req.query.limit, offset: req.query.offset });
+    res.status(200).json({ success: true, ...result });
+  }),
+);
+
+api.patch(
+  '/admin/reviews/:reviewId',
+  authLimiter,
+  requireAdmin,
+  requireAdminCapability('products'),
+  handleAsync(async (req, res) => {
+    const reviewId = parseReviewRouteId(req.params.reviewId);
+    const review = await moderateReview(db, reviewId, req.admin.id, req.body || {});
+    res.status(200).json({ success: true, review, message: 'Review visibility updated.' });
   }),
 );
 
@@ -3228,7 +3304,8 @@ api.patch(
       ],
       db,
     );
-    const mailRequested = Boolean(req.body.notifyCustomer) && current.customer_email;
+    const statusChanged = status !== current.status || paymentStatus !== current.payment_status || Boolean(trackingEventMessage);
+    const mailRequested = req.body.notifyCustomer !== false && statusChanged && current.customer_email;
     let mail = null;
 
     if (mailRequested) {
@@ -3240,8 +3317,8 @@ api.patch(
         `Your order ${order.orderNumber} is now marked as ${status}. Payment status: ${paymentStatus}.`;
       mail = await sendManualCustomerEmail({
         email: current.customer_email,
-        message,
-        subject,
+        message: order.paymentMode === 'test' ? `TEST MODE: No real charge or shipment. ${message}` : message,
+        subject: order.paymentMode === 'test' ? `Test: ${subject}` : subject,
       });
     }
 
@@ -3249,7 +3326,7 @@ api.patch(
       mailDelivered: mail?.delivered,
       mailMode: mail?.mode,
       mailPreviewUrl: mail?.previewUrl || undefined,
-      message: 'Order updated successfully.',
+      message: mailRequested && !mail?.delivered ? 'Order saved, but the notification could not be sent.' : 'Order updated successfully.',
       order: orderWithEvents,
       success: true,
     });
@@ -3287,7 +3364,7 @@ api.post(
       mailDelivered: mail.delivered,
       mailMode: mail.mode,
       mailPreviewUrl: mail.previewUrl || undefined,
-      message: 'Email sent successfully.',
+      message: mail.delivered ? 'Email accepted for delivery.' : 'Email could not be sent. Check the delivery settings.',
       success: true,
     });
   }),
@@ -3477,7 +3554,7 @@ api.post(
       mailDelivered: mail.delivered,
       mailMode: mail.mode,
       mailPreviewUrl: mail.previewUrl || undefined,
-      message: 'Email sent successfully.',
+      message: mail.delivered ? 'Email accepted for delivery.' : 'Email could not be sent. Check the delivery settings.',
       success: true,
     });
   }),
@@ -3604,11 +3681,12 @@ api.post(
           total,
           currency,
           items_json,
-          expires_at
+          expires_at,
+          payment_mode
         )
         VALUES (
           $1, $2, $3, 'paystack', 'paystack', $4, $5, $6, $7, $8, $9, $10,
-          $11, $12, $13, $14, $15, $16
+          $11, $12, $13, $14, $15, $16, $17
         )
         RETURNING *;
       `,
@@ -3629,6 +3707,7 @@ api.post(
         settings.payments.currency,
         JSON.stringify(snapshot.items),
         expiresAt,
+        getPaystackMode(settings),
       ],
     );
 
@@ -3845,6 +3924,7 @@ api.post(
         payment: {
           currency: settings.payments.currency,
           method: 'bank_transfer',
+          mode: 'live',
           orderStatus: 'awaiting_payment_review',
           proofName: req.file.originalname,
           proofPath,

@@ -1,6 +1,7 @@
 import { startTransition, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { AccountDashboard } from '../components/AccountDashboard'
+import { RatingSummary, ProductReviews } from '../components/ProductReviews'
 import { LuxuryHeader, LuxuryHero, LuxuryCollections, LuxuryFooter, MobileShopNav } from '../components/LuxuryEditorial'
 import { COLLECTIONS } from '../lib/collections'
 import { useAuth } from '../hooks/useAuth'
@@ -172,8 +173,9 @@ function ProductTile({ busy, isSaved, onAddToCart, onOpenProduct, onToggleSaved,
       <div className="go-product-content retail-product-content">
         <p className="go-product-category">{product.category}</p>
         <h3 className="go-product-title"><button type="button" aria-label={tapLabel} disabled={available&&busy} onClick={handleTap}>{product.name}</button></h3>
+        <RatingSummary averageRating={product.averageRating} reviewCount={product.reviewCount}/>
         <div className={`retail-product-bottom ${available?'retail-product-bottom--available':''}`}>
-          <p className="go-product-price">{sample?'Not yet for sale':formatCurrency(product.price)}</p>
+          <div className="retail-product-price-block"><p className="go-product-price">{formatCurrency(product.price)}</p>{sample&&<span className="retail-indicative-price">Indicative · preview only</span>}</div>
           {available?<span className="retail-stock-caption">In stock</span>:<button className="retail-product-action" type="button" aria-label={`View details for ${product.name}`} onClick={()=>onOpenProduct(product)}><i className="bi bi-arrow-up-right" aria-hidden="true"/></button>}
         </div>
         {available&&<div className="retail-product-options">
@@ -852,6 +854,9 @@ function ProductDetailSheet({
   onAddToCart,
   onClose,
   onProceedToCheckout,
+  onReviewSummary,
+  onReviewSignIn,
+  reviewToken,
   product,
 }) {
   if (!isOpen) {
@@ -902,7 +907,8 @@ function ProductDetailSheet({
                 </span>
               </div>
 
-              <p className="go-product-detail__price">{sample?'Not yet for sale':formatCurrency(product.price)}</p>
+              <RatingSummary averageRating={product.averageRating} reviewCount={product.reviewCount} detailed/>
+              <div className="retail-detail-price-block"><p className="go-product-detail__price">{formatCurrency(product.price)}</p>{sample&&<span className="retail-indicative-price">Indicative price · not available for purchase</span>}</div>
               <p className="go-product-detail__description">{product.description}</p>
 
               <div className="go-product-detail__highlights">
@@ -928,7 +934,7 @@ function ProductDetailSheet({
                 </div>
               ) : null}
 
-              {sample?<p className="retail-preview-note">This is an illustrative catalogue entry. Product photography, specifications and pricing will be confirmed before sale.</p>:<div className="go-product-detail__actions">
+              {sample?<p className="retail-preview-note">This is an illustrative catalogue entry. Its displayed price is indicative; specifications, real stock and final selling price must be confirmed before sale.</p>:<div className="go-product-detail__actions">
                 <button
                   className="go-secondary-btn"
                   disabled={isSaving || isOutOfStock}
@@ -947,6 +953,7 @@ function ProductDetailSheet({
                 </button>
               </div>}
             </div>
+            <ProductReviews key={product.id} product={product} sample={sample} token={reviewToken} onSignIn={onReviewSignIn} onSummary={onReviewSummary}/>
           </div>
         )}
       </div>
@@ -1357,7 +1364,7 @@ export function MarketplacePage() {
   useEffect(()=>{
     if(window.matchMedia('(prefers-reduced-motion: reduce)').matches||!('IntersectionObserver' in window))return
     const observer=new IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){entry.target.classList.add('retail-visible-motion');observer.unobserve(entry.target)}}},{threshold:.1})
-    document.querySelectorAll('[data-retail-reveal]:not(.retail-visible-motion)').forEach(element=>observer.observe(element))
+    document.querySelectorAll('[data-retail-reveal]:not(.retail-visible-motion)').forEach((element,index)=>{element.style.setProperty('--retail-reveal-delay',`${Math.min(index%4,3)*65}ms`);observer.observe(element)})
     return()=>observer.disconnect()
   },[activeTab,visibleCount,filteredProducts,savedProducts,loadingProducts])
 
@@ -1985,7 +1992,7 @@ export function MarketplacePage() {
                       <label className="retail-sort"><span>Sort by</span><select aria-label="Sort products" value={sortOrder} onChange={e=>handleSortChange(e.target.value)}>{SORT_OPTIONS.map(o=><option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
                     </div>
                   </div>
-                  {!loadingProducts && !productError && filteredProducts.some(isSampleProduct) && <p className="retail-sample-disclaimer"><i className="bi bi-info-circle" aria-hidden="true"/> Catalogue preview. Items marked “Preview item” are illustrative and not available to purchase.</p>}
+                  {!loadingProducts && !productError && filteredProducts.some(isSampleProduct) && <p className="retail-sample-disclaimer"><i className="bi bi-info-circle" aria-hidden="true"/> Preview catalogue. Prices shown for preview items are indicative, and those items are not yet available to purchase.</p>}
                   {loadingProducts?<div className="go-grid" aria-label="Loading collection">{Array.from({length:8},(_,i)=><div key={i} className="go-product-skeleton"/>)}</div>:productError?<div className="go-empty-state lux-catalogue-empty" role="status"><i className="bi bi-wifi-off" aria-hidden="true"/><h3>Collection temporarily unavailable</h3><p>{productError}</p><button type="button" className="go-primary-btn" onClick={()=>setCatalogueRefresh(x=>x+1)}>Try again</button></div>:filteredProducts.length===0?<div className="go-empty-state lux-catalogue-empty"><i className="bi bi-gem" aria-hidden="true"/><h3>{selectedCategory==='All'&&!searchInput?'Coming to the collection':'No matching pieces'}</h3><p>{selectedCategory==='All'&&!searchInput?'Product listings will appear here when published.':'Try another category or change your search.'}</p>{(selectedCategory!=='All'||searchInput)&&<button type="button" className="go-secondary-btn" onClick={()=>browseCategory('All')}>View all pieces</button>}</div>:<>
                     <div className="go-grid">{filteredProducts.slice(0,visibleCount).map(product=><ProductTile key={product.id} busy={busyKey===product.id} isSaved={savedIds.includes(product.id)} onAddToCart={handleAddToCart} onOpenProduct={handleOpenProduct} onToggleSaved={toggleSaved} product={product}/>)}</div>
                     {filteredProducts.length>visibleCount&&<div className="retail-load-more"><p>Showing {Math.min(visibleCount,filteredProducts.length)} of {filteredProducts.length} pieces</p><button type="button" className="go-secondary-btn" onClick={()=>setVisibleCount(count=>count+PAGE_SIZE)}>Load more pieces <i className="bi bi-plus-lg" aria-hidden="true"/></button></div>}
@@ -2180,6 +2187,9 @@ export function MarketplacePage() {
         onAddToCart={handleAddToCart}
         onClose={handleCloseProduct}
         onProceedToCheckout={handleProceedToCheckout}
+        reviewToken={token}
+        onReviewSignIn={()=>{handleCloseProduct();setRecentlyAddedProduct(null);setAuthMode('signin');setSearchParams({tab:'account',mode:'signin'});setActiveTab('account');window.scrollTo({top:0,behavior:'instant'});setAuthMessage('Sign in to leave a review for a product you have purchased.');setAuthMessageTone('success')}}
+        onReviewSummary={(id,averageRating,reviewCount)=>{setAllProducts(current=>current.map(item=>item.id===id?{...item,averageRating,reviewCount}:item));setSelectedProduct(current=>current?.id===id?{...current,averageRating,reviewCount}:current)}}
         product={selectedProduct}
       />
       <SignOutSheet

@@ -70,6 +70,7 @@ export function LuxuryHeader({ storeName, user, activeTab, cartCount, onTabChang
   )
 }
 
+const ROTATION_MS = 4800
 const CAMPAIGNS = [
   {category:'All',image:'/images/asteria-campaign.webp',alt:'A tailored sleeve, timepiece and ring — collection inspiration',eyebrow:'THE ASTERIA COLLECTION',title:'Make it yours.',copy:'Watches, jewelry and accessories that complement the way you dress, every day.',action:'Explore collections'},
   {category:'Watches',image:'/images/collection-watches.webp',alt:'Classic watch on a dark fabric backdrop — collection inspiration',eyebrow:'TIMEPIECES',title:'Time, well spent.',copy:'Discover the watch collection and find a style that fits your day.',action:'Explore watches'},
@@ -84,29 +85,32 @@ export function LuxuryHero({ headline, onBrowse, settings={} }) {
   const [visible,setVisible]=useState(!document.hidden)
   const [reduced,setReduced]=useState(()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const touch=useRef(null)
-  const baseSlide=CAMPAIGNS[index]
-  const slide=index===0?{...baseSlide,image:contentImage(settings.heroImageUrl,baseSlide.image),alt:contentImage(settings.heroImageUrl)?'Asteria collection inspiration':baseSlide.alt,eyebrow:contentText(settings.heroEyebrow,baseSlide.eyebrow),copy:contentText(settings.heroSubtitle,baseSlide.copy),action:contentText(settings.heroCtaText,baseSlide.action)}:baseSlide
+  const slides=CAMPAIGNS.map((base,n)=>n===0?{...base,image:contentImage(settings.heroImageUrl,base.image),alt:contentImage(settings.heroImageUrl)?'Asteria collection inspiration':base.alt,eyebrow:contentText(settings.heroEyebrow,base.eyebrow),copy:contentText(settings.heroSubtitle,base.copy),action:contentText(settings.heroCtaText,base.action)}:base)
+  const slide=slides[index]
   const playing=!paused&&!reduced&&!hovered&&!focused&&visible
   useEffect(()=>{
     const media=window.matchMedia('(prefers-reduced-motion: reduce)')
     const motionChanged=e=>setReduced(e.matches)
     const visibilityChanged=()=>setVisible(!document.hidden)
-    media.addEventListener('change',motionChanged)
+    if(media.addEventListener)media.addEventListener('change',motionChanged)
+    else media.addListener(motionChanged)
     document.addEventListener('visibilitychange',visibilityChanged)
-    return()=>{media.removeEventListener('change',motionChanged);document.removeEventListener('visibilitychange',visibilityChanged)}
+    return()=>{if(media.removeEventListener)media.removeEventListener('change',motionChanged);else media.removeListener(motionChanged);document.removeEventListener('visibilitychange',visibilityChanged)}
   },[])
   useEffect(()=>{
     if(!playing)return
-    const timer=window.setInterval(()=>setIndex(current=>(current+1)%CAMPAIGNS.length),6500)
-    return()=>window.clearInterval(timer)
-  },[playing])
+    const timer=window.setTimeout(()=>setIndex(current=>(current+1)%CAMPAIGNS.length),ROTATION_MS)
+    return()=>window.clearTimeout(timer)
+  },[playing,index])
   function select(next){setIndex((next+CAMPAIGNS.length)%CAMPAIGNS.length);setPaused(true)}
   function onTouchStart(event){touch.current={x:event.changedTouches[0].clientX,y:event.changedTouches[0].clientY}}
   function onTouchEnd(event){if(!touch.current)return;const dx=event.changedTouches[0].clientX-touch.current.x,dy=event.changedTouches[0].clientY-touch.current.y;touch.current=null;if(Math.abs(dx)>55&&Math.abs(dx)>Math.abs(dy)*1.4)select(index+(dx<0?1:-1))}
-  return <section className={`retail-hero retail-carousel ${index===0?'retail-carousel--campaign':'retail-carousel--edit'}`} aria-label="Featured collections" aria-roledescription="carousel" onMouseEnter={()=>setHovered(true)} onMouseLeave={()=>setHovered(false)} onFocusCapture={()=>setFocused(true)} onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocused(false)}} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
-    <div key={slide.image} className="retail-hero-media retail-carousel-media"><picture>
-      <img src={slide.image} alt={slide.alt} width="1600" height="900" fetchPriority={index===0?'high':'auto'} onError={e=>{const fallback=baseSlide.image;if(!e.currentTarget.src.endsWith(fallback)&&!e.currentTarget.src.endsWith('/images/asteria-editorial.webp'))e.currentTarget.src=fallback;else if(!e.currentTarget.src.endsWith('/images/asteria-editorial.webp'))e.currentTarget.src='/images/asteria-editorial.webp'}}/>
-    </picture></div>
+  return <section className={`retail-hero retail-carousel ${index===0?'retail-carousel--campaign':'retail-carousel--edit'} ${playing?'retail-carousel--playing':''}`} aria-label="Featured collections" aria-roledescription="carousel" onMouseEnter={()=>{if(window.matchMedia('(hover:hover)').matches)setHovered(true)}} onMouseLeave={()=>setHovered(false)} onFocusCapture={()=>setFocused(true)} onBlurCapture={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocused(false)}} onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
+    <div className="retail-hero-media retail-carousel-media">
+      {slides.map((item,n)=><picture key={item.category} className={`retail-carousel-slide ${n===0?'retail-carousel-slide--campaign':'retail-carousel-slide--edit'} ${index===n?'is-active':''}`} aria-hidden={index!==n}>
+        <img src={item.image} alt={index===n?item.alt:''} width="1600" height="900" fetchPriority={n===0?'high':'auto'} onError={e=>{const fallback=CAMPAIGNS[n].image;if(!e.currentTarget.src.endsWith(fallback)&&!e.currentTarget.src.endsWith('/images/asteria-editorial.webp'))e.currentTarget.src=fallback;else if(!e.currentTarget.src.endsWith('/images/asteria-editorial.webp'))e.currentTarget.src='/images/asteria-editorial.webp'}}/>
+      </picture>)}
+    </div>
     <div className="retail-hero-inner">
       <div className="retail-hero-copy" key={slide.category} aria-live={playing?'off':'polite'}>
         <p className="retail-eyebrow"><span/> {slide.eyebrow}</p>
@@ -125,6 +129,7 @@ export function LuxuryHero({ headline, onBrowse, settings={} }) {
         </div>
       </div>
     </div>
+    <div className="retail-carousel-progress" aria-hidden="true"><span key={`${index}-${playing}`} className={playing?'is-playing':''}/></div>
   </section>
 }
 

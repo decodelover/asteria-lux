@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const db = require('./db');
 const { PRODUCT_CATALOG } = require('./catalog');
 const { hashPassword } = require('./security');
+const { ensureReviewSchema } = require('./reviews');
 
 const FREE_SHIPPING_THRESHOLD = 15000;
 const STANDARD_SHIPPING_FEE = 250;
@@ -76,6 +77,8 @@ const mapProductRow = (row) => ({
   badge: row.badge,
   featured: row.featured,
   createdAt: row.created_at,
+  averageRating: row.average_rating === null || row.average_rating === undefined ? null : Number(row.average_rating),
+  reviewCount: Number(row.review_count || 0),
 });
 
 const mapCartRow = (row) => ({
@@ -111,6 +114,7 @@ const mapOrderRow = (row) => ({
   paymentReference: row.payment_reference,
   paymentStatus: row.payment_status,
   paymentCurrency: row.payment_currency,
+  paymentMode: ['test', 'live'].includes(row.payment_mode) ? row.payment_mode : 'unknown',
   paymentProofPath: row.payment_proof_path,
   paymentProofName: row.payment_proof_name,
   paymentReviewNote: row.payment_review_note,
@@ -314,6 +318,7 @@ const ensureSchema = async () => {
       payment_reference VARCHAR(120),
       payment_status VARCHAR(40) NOT NULL DEFAULT 'pending',
       payment_currency VARCHAR(10) NOT NULL DEFAULT 'NGN',
+      payment_mode VARCHAR(12) NOT NULL DEFAULT 'unknown' CHECK (payment_mode IN ('unknown','test','live')),
       payment_proof_path TEXT,
       payment_proof_name VARCHAR(255),
       payment_review_note TEXT,
@@ -337,6 +342,7 @@ const ensureSchema = async () => {
       ADD COLUMN IF NOT EXISTS payment_reference VARCHAR(120),
       ADD COLUMN IF NOT EXISTS payment_status VARCHAR(40) NOT NULL DEFAULT 'pending',
       ADD COLUMN IF NOT EXISTS payment_currency VARCHAR(10) NOT NULL DEFAULT 'NGN',
+      ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(12) NOT NULL DEFAULT 'unknown' CHECK (payment_mode IN ('unknown','test','live')),
       ADD COLUMN IF NOT EXISTS payment_proof_path TEXT,
       ADD COLUMN IF NOT EXISTS payment_proof_name VARCHAR(255),
       ADD COLUMN IF NOT EXISTS payment_review_note TEXT,
@@ -361,6 +367,7 @@ const ensureSchema = async () => {
       session_id VARCHAR(120) NOT NULL,
       payment_method VARCHAR(30) NOT NULL,
       provider VARCHAR(40) NOT NULL,
+      payment_mode VARCHAR(12) NOT NULL DEFAULT 'unknown' CHECK (payment_mode IN ('unknown','test','live')),
       status VARCHAR(40) NOT NULL DEFAULT 'initialized',
       access_code VARCHAR(120),
       authorization_url TEXT,
@@ -382,6 +389,27 @@ const ensureSchema = async () => {
       created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
+  `);
+
+  await db.query(`
+    ALTER TABLE payment_attempts ADD COLUMN IF NOT EXISTS payment_mode VARCHAR(12)
+      NOT NULL DEFAULT 'unknown' CHECK (payment_mode IN ('unknown','test','live'));
+  `);
+  // Preserve older payments as unknown unless the stored, verified gateway
+  // response explicitly identifies the domain. Unknown payments cannot review.
+  await db.query(`
+    UPDATE payment_attempts SET payment_mode = gateway_response->>'domain'
+    WHERE payment_mode = 'unknown' AND provider = 'paystack' AND status = 'paid'
+      AND gateway_response->>'domain' IN ('test','live')
+      AND gateway_response->>'status' = 'success';
+  `);
+  await db.query(`
+    UPDATE orders o SET payment_mode = pa.payment_mode
+    FROM payment_attempts pa
+    WHERE pa.order_id = o.id AND pa.reference = o.payment_reference
+      AND pa.status = 'paid' AND pa.provider = 'paystack'
+      AND o.payment_mode = 'unknown' AND o.payment_provider = 'paystack'
+      AND pa.payment_mode IN ('test','live');
   `);
 
   await db.query(`
@@ -452,6 +480,8 @@ const ensureSchema = async () => {
       created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
   `);
+
+  await ensureReviewSchema(db);
 
   // This API is the only public interface to store data. Deny direct API access
   // by anonymous/authenticated database roles if hosted in Supabase.

@@ -110,7 +110,7 @@ export function ContactPage() {
           <div className="mt-4 grid gap-3">
             {[
               'Questions about products, orders, and support move through one contact channel.',
-              'Acknowledgement email can be sent through SMTP or local preview mode.',
+              'Receive an acknowledgement by email when delivery is connected.',
               'The page is ready to serve as the live support entry point after launch.',
             ].map((item) => (
               <div
