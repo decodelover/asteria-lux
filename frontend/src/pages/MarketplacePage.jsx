@@ -1730,7 +1730,7 @@ export function MarketplacePage() {
           setAuthMessageTone('success')
           setAuthPreviewUrl('')
           setFlashMessage({
-            text: 'Account created successfully.',
+            text: response.message || 'Account created successfully.',
             type: 'success',
           })
           return

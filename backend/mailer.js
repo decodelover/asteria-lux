@@ -338,6 +338,30 @@ const sendMail = async ({ html, subject, text, to }) => {
   }
 };
 
+const sendWelcomeEmail = async ({ email, fullName }) => {
+  const settings = await getRuntimeSettings();
+  const { storeName } = getBrandContext(settings);
+  const accountUrl = `${settings.email.appBaseUrl.replace(/\/+$/, '')}/?tab=account`;
+  return sendMail({
+    html: `
+      <div style="font-family: Arial, sans-serif; color: #201713; line-height: 1.7;">
+        <h2 style="font-size:24px;margin:0 0 18px;">Welcome to ${escapeHtml(storeName)}</h2>
+        <p>Hello ${escapeHtml(fullName)},</p>
+        <p>Your account is ready. Discover the collection, save pieces you love and manage your orders in one place.</p>
+        <p style="margin:24px 0;">
+          <a href="${escapeHtml(accountUrl)}" style="display:inline-block;padding:13px 22px;background:#4d213f;color:#fff;text-decoration:none;border-radius:5px;font-weight:600;">
+            View my account
+          </a>
+        </p>
+        <p style="color:#685e60;">If you didn't create this account, contact our client care team.</p>
+      </div>
+    `,
+    subject: `Welcome to ${storeName}`,
+    text: `Hello ${fullName}, welcome to ${storeName}! Your account is ready. Find your saved items, profile and orders at ${accountUrl}.`,
+    to: email,
+  });
+};
+
 const sendVerificationEmail = async ({ email, fullName, token }) => {
   const publicSiteUrl = await getPublicSiteUrl();
   const verificationUrl = `${publicSiteUrl}/verify-email?token=${encodeURIComponent(token)}`;
@@ -570,4 +594,5 @@ module.exports = {
   sendOrderConfirmationEmail,
   sendPasswordResetEmail,
   sendVerificationEmail,
+  sendWelcomeEmail,
 };

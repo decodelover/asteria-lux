@@ -63,6 +63,7 @@ const {
   sendOrderConfirmationEmail,
   sendPasswordResetEmail,
   sendVerificationEmail,
+  sendWelcomeEmail,
 } = require('./mailer');
 
 const { extensionFor, validateUploadedFile, privateProofFilename } = require('./upload-safety');
@@ -487,6 +488,21 @@ const queueMail = (promiseFactory) => {
     console.error('Mail delivery failed:', error);
   });
 };
+
+// A mail outage must never undo a successful signup or email verification.
+const tryWelcomeEmail = async ({ email, fullName }) => {
+  try {
+    return await sendWelcomeEmail({ email, fullName });
+  } catch {
+    console.warn('Welcome email could not be sent.');
+    return { delivered: false, mode: 'disabled' };
+  }
+};
+
+const welcomeMailFields = (delivery) => ({
+  welcomeEmailDelivered: Boolean(delivery?.delivered && delivery?.mode !== 'preview'),
+  welcomeEmailMode: delivery?.mode || 'disabled',
+});
 
 const buildMailMessage = ({
   delivery,
@@ -2099,11 +2115,15 @@ api.post(
       const token = signAuthToken(user);
 
       if (!requiresEmailVerification) {
+        const welcomeDelivery = await tryWelcomeEmail({ email, fullName });
         return res.status(201).json({
+          ...welcomeMailFields(welcomeDelivery),
           requiresEmailVerification: false,
           referralAccepted: Boolean(referrerUser),
           success: true,
-          message: 'Account created successfully. Welcome to your dashboard.',
+          message: welcomeDelivery.delivered && welcomeDelivery.mode !== 'preview'
+            ? 'Account created successfully. A welcome email has been sent.'
+            : 'Account created successfully. Welcome email is temporarily unavailable.',
           token,
           user: mapUserRow(user),
         });
@@ -2563,20 +2583,8 @@ api.get(
     }
 
     const tokenHash = hashToken(token);
-    const userResult = await db.query(
-      `
-        SELECT *
-        FROM users
-        WHERE verification_token_hash = $1
-          AND verification_token_expires_at > CURRENT_TIMESTAMP;
-      `,
-      [tokenHash],
-    );
-
-    if (userResult.rowCount === 0) {
-      return sendApiError(res, 400, 'That verification link is invalid or has expired.');
-    }
-
+    // Consume the verification token atomically so concurrent clicks cannot
+    // both send the welcome email.
     const updatedUserResult = await db.query(
       `
         UPDATE users
@@ -2585,16 +2593,26 @@ api.get(
           verification_token_hash = NULL,
           verification_token_expires_at = NULL,
           updated_at = CURRENT_TIMESTAMP
-        WHERE id = $1
+        WHERE verification_token_hash = $1
+          AND verification_token_expires_at > CURRENT_TIMESTAMP
+          AND email_verified_at IS NULL
         RETURNING *;
       `,
-      [userResult.rows[0].id],
+      [tokenHash],
     );
 
+    if (updatedUserResult.rowCount === 0) {
+      return sendApiError(res, 400, 'That verification link is invalid or has expired.');
+    }
+
+    const user = updatedUserResult.rows[0];
+    const welcomeDelivery = await tryWelcomeEmail({ email: user.email, fullName: user.full_name });
+
     res.status(200).json({
+      ...welcomeMailFields(welcomeDelivery),
       success: true,
       message: 'Your email address has been verified.',
-      user: mapUserRow(updatedUserResult.rows[0]),
+      user: mapUserRow(user),
     });
   }),
 );

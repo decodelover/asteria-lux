@@ -58,7 +58,12 @@ test('Resend write-only encryption, masked responses, actual transport, notifica
   await mailer.sendNewsletterConfirmationEmail({email:'buyer@example.test',fullName:'Buyer'});
   await mailer.sendOrderConfirmationEmail({items:[{name:'Test product',quantity:1,lineTotal:100}],order:{customerEmail:'buyer@example.test',customerName:'Buyer',orderNumber:'TEST1',paymentMode:'test',paymentMethod:'paystack',total:100,shippingAddress:'Test',shippingCity:'Test',shippingCountry:'Test'}});
   await mailer.sendManualCustomerEmail({email:'buyer@example.test',subject:'Status',message:'<img src=x>\nUpdated'});
-  assert.equal(messages.length,7);
+  const welcome = await mailer.sendWelcomeEmail({email:'buyer@example.test',fullName:'<b>Buyer</b>'});
+  assert.equal(welcome.delivered,true);
+  assert.equal(messages.length,8);
+  assert.match(messages[7].subject,/Welcome to Asteria Luxury House/);
+  assert.match(messages[7].html,/&lt;b&gt;Buyer&lt;\/b&gt;/);
+  assert.match(messages[7].html,/tab=account/);
   assert.match(messages[1].html,/reset-password/);
   assert.equal(messages[3].to[0],'care@example.test');
   assert.match(messages[3].html,/&lt;b&gt;Untrusted/);
